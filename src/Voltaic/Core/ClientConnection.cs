@@ -3,6 +3,7 @@ namespace Voltaic.Core
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
+    using System.Net;
     using System.Net.Sockets;
     using System.Net.WebSockets;
     using System.Threading;
@@ -62,6 +63,18 @@ namespace Voltaic.Core
         /// Only applicable for TCP connection types.
         /// </summary>
         public TcpClient? TcpClient { get; }
+
+        /// <summary>
+        /// Gets the client's address for a TCP connection: the source address from a PROXY protocol header when the
+        /// connection started with one from a trusted proxy (see <see cref="JsonRpcServer.ProxyProtocol"/>), otherwise
+        /// the socket's peer address. Null for other connection types.
+        /// </summary>
+        public IPEndPoint? RemoteEndPoint { get; internal set; }
+
+        /// <summary>
+        /// Gets the PROXY protocol header the TCP connection started with, or null for a direct client.
+        /// </summary>
+        public ProxyProtocolHeader? ProxyHeader { get; internal set; }
 
         /// <summary>
         /// Gets the network stream for reading and writing data.
@@ -129,6 +142,7 @@ namespace Voltaic.Core
             Type = ClientConnectionTypeEnum.Tcp;
             SessionId = sessionId;
             TcpClient = tcpClient;
+            RemoteEndPoint = tcpClient.Client?.RemoteEndPoint as IPEndPoint;
             Stream = tcpClient.GetStream();
             LastActivity = DateTime.UtcNow;
             _Queue = new ConcurrentQueue<JsonRpcRequest>();

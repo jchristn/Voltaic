@@ -2,7 +2,11 @@
 
 Behavior changes that may need action when upgrading, newest first. Each table lists the change, who is affected, and what to do. [CHANGELOG.md](CHANGELOG.md) has the full release history, [COMPATIBILITY.md](COMPATIBILITY.md) the per-revision MCP conformance matrix, and [MIGRATE_V1_TO_V2.md](MIGRATE_V1_TO_V2.md) before-and-after code for v1.x to v2.0.0.
 
-v2.1.1, v2.2.1, and v2.4.0 need no action (see the README's [Specification conformance](README.md#specification-conformance) section).
+v2.1.1, v2.2.1, v2.4.0, and v2.5.0 need no action (see the README's [Specification conformance](README.md#specification-conformance) section).
+
+## Upgrading to v2.5.0
+
+v2.5.0 adds PROXY protocol v2 support to `JsonRpcServer` and `McpTcpServer`, off by default. No change is needed. Servers behind a TCP load balancer that sends PROXY v2 headers can set `ProxyProtocol` with the load balancer's addresses in `TrustedProxies` (see [Behind a TCP load balancer](README.md#behind-a-tcp-load-balancer-proxy-protocol-v2)).
 
 ## Upgrading to v2.4.0
 

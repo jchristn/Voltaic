@@ -705,7 +705,7 @@ namespace Voltaic.Mcp
             McpSessionState session = new McpSessionState { Owner = client, CanPingClient = true };
 
             // Every connection from one address shares the rate limits, so opening connections never multiplies them.
-            string address = (client.TcpClient?.Client.RemoteEndPoint as System.Net.IPEndPoint)?.Address.ToString() ?? client.SessionId;
+            string address = client.RemoteEndPoint?.Address.ToString() ?? client.SessionId;
             session.RateLimitKey = "tcp|" + address;
             session.Terminate = () => KickClient(client.SessionId);
             session.Push = (json, token) => WriteToClientAsync(client, json, token);

@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.5.0
+PROXY protocol v2 on the TCP servers, so `JsonRpcServer` and `McpTcpServer` behind a TCP load balancer see each client's real address. Off by default; adds API only, and existing code behaves exactly as before. See the README's [Behind a TCP load balancer](README.md#behind-a-tcp-load-balancer-proxy-protocol-v2).
+
+### Added
+- `JsonRpcServer.ProxyProtocol` (`ProxyProtocolSettings`: `Enabled`, `TrustedProxies` as addresses or CIDR ranges, `HeaderTimeoutMs`), inherited by `McpTcpServer`. A connection from a trusted peer may start with a binary v2 header; a `PROXY` header's source address becomes the client's address. Untrusted peers are never inspected, a trusted peer without a header is a direct client, a `LOCAL` header keeps the socket address, and a malformed or incomplete header closes the connection before `ClientConnected`.
+- `ClientConnection.RemoteEndPoint` (the client's address: from the header, or the socket) and `ClientConnection.ProxyHeader` (the parsed header with its destination address and TLVs).
+- New public types: `ProxyProtocolSettings`, `ProxyProtocolReader`, `ProxyProtocolHeader`, `ProxyProtocolTlv`, `ProxyProtocolCommandEnum`, `ProxyProtocolReadResult`, `ProxyProtocolException`.
+
+### Changed
+- `McpTcpServer` keys its per-address rate limits on `ClientConnection.RemoteEndPoint`, so clients behind a load balancer that sends PROXY headers no longer share one limit.
+
+### Tests
+- New `ProxyProtocol` suite (12 cases, tag `proxy-protocol`): TCP4, TCP6, `LOCAL`, and malformed headers; trusted-peer matching; the reader stopping at the header end; `JsonRpcServer` with Content-Length framing and `McpTcpServer` with a split header and newline framing; off by default; untrusted peers; a trusted peer without a header; malformed and incomplete headers closing the connection.
+
+## v2.4.1
+- NuGet packaging fixes.
+
 ## v2.4.0
 Lets applications supply the HTTP transport of the MCP HTTP and WebSocket clients, so a client pointed at a URL from someone the application does not fully trust cannot be steered to an internal address (for example a cloud metadata service) by a redirect or by DNS rebinding. Adds API only: existing code compiles and behaves exactly as before. See the README's [Supplying the HTTP handler](README.md#supplying-the-http-handler-connecting-to-untrusted-urls).
 

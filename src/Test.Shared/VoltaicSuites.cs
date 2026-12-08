@@ -87,6 +87,7 @@ namespace Test.Shared
                 McpRevisionMatrixSuites.Cases(),
                 McpTransportParitySuites.TcpMcpParity(),
                 McpTransportParitySuites.WebSocketMcpParity(),
+                ProxyProtocolSuites.Cases(),
                 A2AProtocolSuites.ProtocolAndTransports(),
                 A2AProtocolSuites.Hardening(),
                 A2ACompatibilitySuites.OfficialSdkOracle(),

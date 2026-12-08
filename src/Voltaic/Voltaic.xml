@@ -4008,6 +4008,18 @@
             Only applicable for TCP connection types.
             </summary>
         </member>
+        <member name="P:Voltaic.Core.ClientConnection.RemoteEndPoint">
+            <summary>
+            Gets the client's address for a TCP connection: the source address from a PROXY protocol header when the
+            connection started with one from a trusted proxy (see <see cref="P:Voltaic.Core.JsonRpcServer.ProxyProtocol"/>), otherwise
+            the socket's peer address. Null for other connection types.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.ClientConnection.ProxyHeader">
+            <summary>
+            Gets the PROXY protocol header the TCP connection started with, or null for a direct client.
+            </summary>
+        </member>
         <member name="P:Voltaic.Core.ClientConnection.Stream">
             <summary>
             Gets the network stream for reading and writing data.
@@ -4845,6 +4857,13 @@
             </summary>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 4096.</exception>
         </member>
+        <member name="P:Voltaic.Core.JsonRpcServer.ProxyProtocol">
+            <summary>
+            Gets or sets the PROXY protocol v2 settings for TCP connections. Off by default; when enabled, a connection
+            from a trusted peer may start with a PROXY protocol v2 header, and the client address it carries becomes
+            <see cref="P:Voltaic.Core.ClientConnection.RemoteEndPoint"/>. Applies to connections accepted after the change.
+            </summary>
+        </member>
         <member name="P:Voltaic.Core.JsonRpcServer.MaxQueueSize">
             <summary>
             Gets or sets the maximum number of notifications that can be queued per client connection.
@@ -5199,6 +5218,219 @@
             Returns, and forgets, the latest progress update held back for the token a request's parameters carry, so it
             can be delivered before that request's response; null when none is held back.
             </summary>
+        </member>
+        <member name="T:Voltaic.Core.ProxyProtocolCommandEnum">
+            <summary>
+            The command carried by a PROXY protocol v2 header.
+            </summary>
+        </member>
+        <member name="F:Voltaic.Core.ProxyProtocolCommandEnum.Local">
+            <summary>
+            The connection was opened by the proxy itself (for example a health check); the socket's own addresses apply.
+            </summary>
+        </member>
+        <member name="F:Voltaic.Core.ProxyProtocolCommandEnum.Proxy">
+            <summary>
+            The connection was relayed on behalf of a client; the header carries the client's addresses.
+            </summary>
+        </member>
+        <member name="T:Voltaic.Core.ProxyProtocolException">
+            <summary>
+            Thrown when a connection starts with a malformed or unsupported PROXY protocol header.
+            </summary>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolException.#ctor(System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.Core.ProxyProtocolException"/> class.
+            </summary>
+            <param name="message">The reason the header was rejected.</param>
+        </member>
+        <member name="T:Voltaic.Core.ProxyProtocolHeader">
+            <summary>
+            A parsed PROXY protocol v2 header.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolHeader.Command">
+            <summary>
+            Gets the header's command.
+            </summary>
+            <value><see cref="F:Voltaic.Core.ProxyProtocolCommandEnum.Proxy"/> for a relayed client, <see cref="F:Voltaic.Core.ProxyProtocolCommandEnum.Local"/> for the proxy's own connection.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolHeader.SourceEndPoint">
+            <summary>
+            Gets the original client's address and port, or null when the header carries none
+            (a <c>LOCAL</c> command, or an unspecified or UNIX address family).
+            </summary>
+            <value>The source endpoint.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolHeader.DestinationEndPoint">
+            <summary>
+            Gets the address and port the client connected to on the proxy, or null when the header carries none.
+            </summary>
+            <value>The destination endpoint.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolHeader.Tlvs">
+            <summary>
+            Gets the TLV extensions that follow the addresses, in order.
+            </summary>
+            <value>The TLVs; never null.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolHeader.Length">
+            <summary>
+            Gets the total header length in bytes, including the 16-byte fixed part.
+            </summary>
+            <value>The header length.</value>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolHeader.#ctor(Voltaic.Core.ProxyProtocolCommandEnum,System.Net.IPEndPoint,System.Net.IPEndPoint,System.Collections.Generic.IReadOnlyList{Voltaic.Core.ProxyProtocolTlv},System.Int32)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.Core.ProxyProtocolHeader"/> class.
+            </summary>
+            <param name="command">The command.</param>
+            <param name="source">The source endpoint, or null.</param>
+            <param name="destination">The destination endpoint, or null.</param>
+            <param name="tlvs">The TLVs, or null for none.</param>
+            <param name="length">The total header length in bytes.</param>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolHeader.FindTlv(System.Byte)">
+            <summary>
+            Finds the first TLV of a type.
+            </summary>
+            <param name="type">The TLV type.</param>
+            <returns>The TLV, or null when the header has none of that type.</returns>
+        </member>
+        <member name="T:Voltaic.Core.ProxyProtocolReader">
+            <summary>
+            Reads and parses a PROXY protocol version 2 header at the start of a connection.
+            </summary>
+            <remarks>
+            The reader never consumes bytes past the end of a header. When the connection does not start with the v2
+            signature, the bytes it read are returned in <see cref="P:Voltaic.Core.ProxyProtocolReadResult.Remaining"/> so the caller can
+            process them as protocol data. Version 1 (text) headers are not accepted.
+            </remarks>
+        </member>
+        <member name="F:Voltaic.Core.ProxyProtocolReader.Signature">
+            <summary>
+            The 12-byte signature that starts every PROXY protocol v2 header.
+            </summary>
+        </member>
+        <member name="F:Voltaic.Core.ProxyProtocolReader.FixedLength">
+            <summary>
+            The length of the fixed part of a v2 header: the signature, the version and command, the family, and the length.
+            </summary>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolReader.ReadAsync(System.IO.Stream,System.Int32,System.Threading.CancellationToken)">
+            <summary>
+            Reads the start of a connection and parses a PROXY protocol v2 header if one is present.
+            </summary>
+            <param name="stream">The connection stream.</param>
+            <param name="headerTimeoutMs">The time allowed for the rest of a header once its first bytes have arrived.</param>
+            <param name="token">Cancellation token.</param>
+            <returns>The header, if any, and the bytes read that belong to the protocol.</returns>
+            <exception cref="T:Voltaic.Core.ProxyProtocolException">The connection started with a malformed, unsupported, or incomplete header.</exception>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolReader.Parse(System.Byte[])">
+            <summary>
+            Parses a complete PROXY protocol v2 header.
+            </summary>
+            <param name="header">The header bytes, starting with the signature and ending at the declared length.</param>
+            <returns>The parsed header.</returns>
+            <exception cref="T:Voltaic.Core.ProxyProtocolException">The bytes are not a valid v2 header.</exception>
+        </member>
+        <member name="T:Voltaic.Core.ProxyProtocolReadResult">
+            <summary>
+            The outcome of reading the start of a connection for a PROXY protocol v2 header.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolReadResult.Header">
+            <summary>
+            Gets the parsed header, or null when the connection did not start with one.
+            </summary>
+            <value>The header.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolReadResult.Remaining">
+            <summary>
+            Gets the bytes read from the connection that are not part of a header: protocol data the caller must
+            process before reading more. Empty when a header was read (a header read never consumes data after it).
+            </summary>
+            <value>The leftover bytes; never null.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolReadResult.Closed">
+            <summary>
+            Gets a value indicating whether the connection closed before sending anything.
+            </summary>
+            <value>True when the stream ended with no bytes read.</value>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolReadResult.#ctor(Voltaic.Core.ProxyProtocolHeader,System.Byte[],System.Boolean)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.Core.ProxyProtocolReadResult"/> class.
+            </summary>
+            <param name="header">The header, or null.</param>
+            <param name="remaining">The leftover bytes, or null for none.</param>
+            <param name="closed">Whether the stream ended before any byte arrived.</param>
+        </member>
+        <member name="T:Voltaic.Core.ProxyProtocolSettings">
+            <summary>
+            Settings for accepting a PROXY protocol version 2 header at the start of a connection.
+            </summary>
+            <remarks>
+            A load balancer that proxies TCP connections can send a PROXY protocol v2 header before the first byte of
+            client data, carrying the original client's address. Accepting the header is off by default. When it is
+            enabled, the header is honoured only on connections whose socket peer address is in <see cref="P:Voltaic.Core.ProxyProtocolSettings.TrustedProxies"/>;
+            a connection from any other address is treated as a direct client and its bytes are never inspected, so a
+            client cannot claim another address. A trusted peer may still connect without a header (for example a health
+            check); its socket address is used.
+            </remarks>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolSettings.Enabled">
+            <summary>
+            Gets or sets a value indicating whether a PROXY protocol v2 header is accepted from trusted peers.
+            </summary>
+            <value>True to accept the header; false (the default) to treat every connection as a direct client.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolSettings.TrustedProxies">
+            <summary>
+            Gets or sets the peer addresses whose PROXY protocol header is honoured: single addresses
+            (<c>10.0.0.5</c>, <c>::1</c>) or CIDR ranges (<c>172.16.0.0/12</c>, <c>fd00::/8</c>).
+            </summary>
+            <value>The trusted addresses; empty (the default) trusts no peer.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolSettings.HeaderTimeoutMs">
+            <summary>
+            Gets or sets the time, in milliseconds, allowed for the rest of a header to arrive once its first bytes
+            have been read. A connection that does not complete its header in time is closed.
+            </summary>
+            <value>The timeout in milliseconds. Default 5000; minimum 100.</value>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolSettings.IsTrusted(System.Net.IPAddress)">
+            <summary>
+            Determines whether a peer address is trusted to send a PROXY protocol header.
+            </summary>
+            <param name="address">The socket peer address.</param>
+            <returns>True when the address matches an entry in <see cref="P:Voltaic.Core.ProxyProtocolSettings.TrustedProxies"/>.</returns>
+        </member>
+        <member name="T:Voltaic.Core.ProxyProtocolTlv">
+            <summary>
+            A type-length-value extension carried after the addresses in a PROXY protocol v2 header.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolTlv.Type">
+            <summary>
+            Gets the TLV type (for example <c>0x01</c> ALPN, <c>0x02</c> authority, <c>0xE0</c> to <c>0xEF</c> custom).
+            </summary>
+            <value>The type byte.</value>
+        </member>
+        <member name="P:Voltaic.Core.ProxyProtocolTlv.Value">
+            <summary>
+            Gets the TLV value.
+            </summary>
+            <value>The value bytes; never null.</value>
+        </member>
+        <member name="M:Voltaic.Core.ProxyProtocolTlv.#ctor(System.Byte,System.Byte[])">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.Core.ProxyProtocolTlv"/> class.
+            </summary>
+            <param name="type">The TLV type.</param>
+            <param name="value">The TLV value.</param>
         </member>
         <member name="T:Voltaic.Core.RequestSentEventArgs">
             <summary>

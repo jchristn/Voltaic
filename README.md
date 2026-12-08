@@ -10,7 +10,7 @@
 
 Voltaic gives .NET applications a small, direct way to expose and consume structured agent protocols. Use it when you need JSON-RPC 2.0, MCP tools/resources/prompts, or A2A agents without adopting a larger application framework.
 
-Voltaic v2.4.0 recognizes five MCP protocol revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, and the stateless `2026-07-28`) and targets A2A protocol version `1.0`. The public API and source tree are split into `Voltaic.Core`, `Voltaic.Mcp`, and `Voltaic.A2A`.
+Voltaic v2.5.0 recognizes five MCP protocol revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, and the stateless `2026-07-28`) and targets A2A protocol version `1.0`. The public API and source tree are split into `Voltaic.Core`, `Voltaic.Mcp`, and `Voltaic.A2A`.
 
 An `initialize` handshake negotiates at most the newest handshake-era revision, `2025-11-25` (configurable with `MaximumHandshakeProtocolVersion`), because the stateless `2026-07-28` revision defines no `initialize` and no sessions. Clients reach `2026-07-28` through the stateless request path instead: `server/discover` followed by per-request `MCP-Protocol-Version`, `Mcp-Method`, and `_meta` signals. That is how current clients such as Claude Code 2.1.x connect, and Voltaic's stateless responses carry the `resultType`, `ttlMs`, and `cacheScope` fields the revision requires. Version selection is driven by the `McpProtocol` registry and `McpVersionResolver`, and it behaves identically with or without an `AuthenticationHandler`. See [Protocol version negotiation](#protocol-version-negotiation).
 
@@ -953,6 +953,26 @@ object? tools = await client.CallAsync<object>("tools/list");
 Console.WriteLine(tools);
 ```
 
+### Behind a TCP load balancer (PROXY protocol v2)
+
+Behind a TCP load balancer, every TCP connection comes from the load balancer's address, so per-address rate limits and logs see one client. `JsonRpcServer` and `McpTcpServer` can accept a binary [PROXY protocol v2](https://www.haproxy.org/download/3.0/doc/proxy-protocol.txt) header that carries the client's real address. It is off by default:
+
+```csharp
+McpTcpServer server = new McpTcpServer(IPAddress.Any, 8004);
+server.ProxyProtocol = new ProxyProtocolSettings
+{
+    Enabled = true,
+    TrustedProxies = new List<string> { "172.16.0.0/12" }, // addresses or CIDR ranges of your load balancers
+    HeaderTimeoutMs = 5000                                // time allowed to finish a header once it starts
+};
+```
+
+- The header is honoured only from a peer in `TrustedProxies`; bytes from any other peer are never inspected, so a client cannot claim another address. An empty list trusts no one.
+- A trusted peer may connect without a header (a health check, for example); its socket address is used. A `LOCAL` header also keeps the socket address.
+- `ClientConnection.RemoteEndPoint` is the client's address (from the header, or the socket), and `ClientConnection.ProxyHeader` holds the parsed header: the destination address and any TLVs (for example a custom `0xE0` TLV). `McpTcpServer` keys its per-address rate limits on `RemoteEndPoint`.
+- A malformed header, or one that does not finish within `HeaderTimeoutMs`, closes the connection before any `ClientConnected` event. Version 1 (text) headers are not accepted.
+- `ProxyProtocolReader.Parse` and `ProxyProtocolReader.ReadAsync` are public, for hosts that read their own sockets.
+
 ### MCP Server (HTTP)
 
 ```csharp
@@ -1545,6 +1565,7 @@ Most upgrades within 2.x need no code changes; code that follows the MCP specifi
 - **Handshake and liveness (v2.1.5, v2.1.7):** stream clients initialize on connect (`AutoInitialize`), and both sides ping every 30 seconds (`PingIntervalMs`, `PingFailureThreshold`).
 - **Schemas (v2.1.7 to v2.1.11):** tool schemas are checked at `RegisterTool` in their declared dialect (2020-12 or draft-07), and `pattern` uses ECMA-262 syntax and semantics.
 - **Limits (v2.1.11, v2.1.13):** `RateLimits` per client, `MaxMessageSize` on every transport, and `MaxSessions`/`MaxSessionsPerClient` on `McpHttpServer` (set `ClientIdentifier` behind a reverse proxy).
+- **PROXY protocol v2 (v2.5.0):** off by default; nothing changes for existing code. See [Behind a TCP load balancer](#behind-a-tcp-load-balancer-proxy-protocol-v2).
 - **Caller-supplied HTTP handler (v2.4.0):** new constructors only; nothing changes for existing code. See [Supplying the HTTP handler](#supplying-the-http-handler-connecting-to-untrusted-urls).
 - **Native AOT (v2.3.0):** Voltaic is `IsAotCompatible`. Nothing changes without Native AOT; under Native AOT, add a `JsonSerializerContext` for your own types with `VoltaicJson.AddTypeInfoResolver` and replace anonymous types. See [Native AOT and trimming](#native-aot-and-trimming).
 - **Telemetry (v2.2.0):** Voltaic emits metrics and traces on the `Voltaic` meter and activity source. Nothing changes until a collector subscribes. MCP stream clients add `traceparent` to `params._meta` while a span is recorded; set `VoltaicTelemetry.PropagateTraceContext = false` to stop it. See [TELEMETRY.md](TELEMETRY.md).

@@ -46,6 +46,17 @@ namespace Voltaic.Core
         }
 
         /// <summary>
+        /// Gets or sets the PROXY protocol v2 settings for TCP connections. Off by default; when enabled, a connection
+        /// from a trusted peer may start with a PROXY protocol v2 header, and the client address it carries becomes
+        /// <see cref="ClientConnection.RemoteEndPoint"/>. Applies to connections accepted after the change.
+        /// </summary>
+        public ProxyProtocolSettings ProxyProtocol
+        {
+            get => _ProxyProtocol;
+            set => _ProxyProtocol = value ?? new ProxyProtocolSettings();
+        }
+
+        /// <summary>
         /// Gets or sets the maximum number of notifications that can be queued per client connection.
         /// When the limit is reached, oldest notifications are discarded.
         /// Default is 100 notifications. Minimum is 1.
@@ -106,6 +117,7 @@ namespace Voltaic.Core
         private string _DefaultContentType = "application/json; charset=utf-8";
         private int _MaxQueueSize = 100;
         private int _MaxMessageSize = 16 * 1024 * 1024;
+        private ProxyProtocolSettings _ProxyProtocol = new ProxyProtocolSettings();
         private bool _IsDisposed = false;
 
         /// <summary>
@@ -384,9 +396,38 @@ namespace Voltaic.Core
 
         private async Task HandleClientAsync(TcpClient tcpClient, CancellationToken token)
         {
+            IPEndPoint? peer = tcpClient.Client?.RemoteEndPoint as IPEndPoint;
+            ProxyProtocolHeader? proxyHeader = null;
+            byte[] initialBytes = Array.Empty<byte>();
+
+            ProxyProtocolSettings proxy = _ProxyProtocol;
+            if (proxy.Enabled && peer != null && proxy.IsTrusted(peer.Address))
+            {
+                try
+                {
+                    ProxyProtocolReadResult result = await ProxyProtocolReader.ReadAsync(tcpClient.GetStream(), proxy.HeaderTimeoutMs, token).ConfigureAwait(false);
+                    if (result.Closed)
+                    {
+                        tcpClient.Dispose();
+                        return;
+                    }
+
+                    proxyHeader = result.Header;
+                    initialBytes = result.Remaining;
+                }
+                catch (Exception ex)
+                {
+                    LogMessage($"Closing connection from {peer}: {ex.Message}");
+                    tcpClient.Dispose();
+                    return;
+                }
+            }
+
             string clientId = $"client_{Interlocked.Increment(ref _ClientIdCounter)}";
             ClientConnection client = new ClientConnection(clientId, tcpClient);
             client.MaxQueueSize = _MaxQueueSize;
+            client.ProxyHeader = proxyHeader;
+            if (proxyHeader?.SourceEndPoint != null) client.RemoteEndPoint = proxyHeader.SourceEndPoint;
 
             // A connection's work never inherits the span that was current when the server started.
             Activity.Current = null;
@@ -396,14 +437,25 @@ namespace Voltaic.Core
             try
             {
                 _Clients.TryAdd(clientId, client);
-                LogMessage($"Client connected: {clientId} from {tcpClient.Client.RemoteEndPoint}");
+                LogMessage($"Client connected: {clientId} from {client.RemoteEndPoint}" + (proxyHeader != null ? $" (PROXY header from {peer})" : String.Empty));
                 OnClientConnected(client);
                 RaiseClientConnected(client);
 
                 byte[] buffer = MessageFraming.CreateBuffer();
                 NetworkStream stream = tcpClient.GetStream();
                 int bufferOffset = 0;
-                int bufferCount = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                int bufferCount;
+                if (initialBytes.Length > 0)
+                {
+                    // Bytes read while looking for a PROXY protocol header are the client's first data. The reader
+                    // reads at most 16 bytes when no header is present, well within the framing buffer.
+                    Buffer.BlockCopy(initialBytes, 0, buffer, 0, initialBytes.Length);
+                    bufferCount = initialBytes.Length;
+                }
+                else
+                {
+                    bufferCount = await stream.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+                }
                 if (bufferCount == 0) return;
 
                 // Newline-delimited JSON (the stdio framing, which MCP asks custom stream transports to reuse) starts
