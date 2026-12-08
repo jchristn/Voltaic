@@ -72,7 +72,8 @@ namespace Test.Shared
                         })
                         {
                             using MemoryStream stream = new MemoryStream(Encoding.UTF8.GetBytes(wire));
-                            (string? message, byte[] _, int _, int _) = await MessageFraming.ReadMessageAsync(stream, MessageFraming.CreateBuffer(), 0, 0, ct).ConfigureAwait(false);
+                            MessageFrameReadResult frame = await MessageFraming.ReadFrameAsync(stream, MessageFraming.CreateBuffer(), 0, 0, ct).ConfigureAwait(false);
+                            string? message = frame.Message;
                             TestAssert.Equal(body, message, $"Accepted: {wire.Split('\r')[0]}");
                         }
                     }),
@@ -130,7 +131,11 @@ namespace Test.Shared
                 int count = 0;
                 for (int attempt = 0; attempt < 8; attempt++)
                 {
-                    (string? message, byte[] newBuffer, int newOffset, int newCount) = await MessageFraming.ReadMessageAsync(stream, buffer, offset, count, token).ConfigureAwait(false);
+                    MessageFrameReadResult frame = await MessageFraming.ReadFrameAsync(stream, buffer, offset, count, token).ConfigureAwait(false);
+                    string? message = frame.Message;
+                    byte[] newBuffer = frame.Buffer;
+                    int newOffset = frame.NewOffset;
+                    int newCount = frame.NewCount;
                     if (message != null) return;
                     buffer = newBuffer;
                     offset = newOffset;

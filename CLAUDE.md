@@ -148,7 +148,8 @@ The implementation follows JSON-RPC 2.0 specification:
 
 5. **Message Framing**: The `MessageFraming` class (internal static) provides LSP-style message framing:
    - Format: `Content-Length: {size}\r\n\r\n{json_body}`
-   - `ReadMessageAsync()` handles partial reads, buffering, and multiple messages
+   - `ReadFrameAsync()` handles partial reads, buffering, and multiple messages and returns a `MessageFrameReadResult` (`Message`, `Buffer`, `NewOffset`, `NewCount`)
+   - `ReadMessageAsync()` is `[Obsolete]`: it wraps `ReadFrameAsync()` and returns the same values as a tuple, the only tuple left in the library; remove it in the next major version and do not call it from library code (the `MessageFraming.ReadMessage` case is its only test, under `#pragma warning disable CS0618`)
    - `WriteMessageAsync()` frames messages with Content-Length header
    - Supports optional Content-Type header
    - Note: Currently uses tuples for return values (should be refactored per coding standards)
@@ -273,7 +274,7 @@ namespace Voltaic.Core
 
 **Note**: Some existing code in the repository does not yet fully conform to these standards:
 - Private member names in `JsonRpcClient.cs` and `JsonRpcServer.cs` use camelCase (e.g., `tcpClient`, `stream`) instead of PascalCase with underscore prefix (e.g., `_TcpClient`, `_Stream`)
-- `MessageFraming.cs` uses tuples extensively for return values, which should be refactored to custom types or classes
+- `MessageFraming.ReadMessageAsync` (obsolete) still returns a tuple for compatibility; use `ReadFrameAsync` instead
 - Some uses of `var` exist in the codebase that should be replaced with explicit types
 
 When modifying existing code, update it to follow these standards. When creating new code, strictly adhere to all standards from the start.

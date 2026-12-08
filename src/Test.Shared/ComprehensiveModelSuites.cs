@@ -89,20 +89,20 @@ namespace Test.Shared
                 return Task.CompletedTask;
             }));
 
-            foreach ((string name, Func<JsonRpcError> create, int code, string message) in new List<(string name, Func<JsonRpcError> create, int code, string message)>
+            foreach (ErrorFactoryCase factory in new List<ErrorFactoryCase>
             {
-                ("ParseError", JsonRpcError.ParseError, -32700, "Parse error"),
-                ("InvalidRequest", JsonRpcError.InvalidRequest, -32600, "Invalid request"),
-                ("MethodNotFound", JsonRpcError.MethodNotFound, -32601, "Method not found"),
-                ("InvalidParams", JsonRpcError.InvalidParams, -32602, "Invalid params"),
-                ("InternalError", JsonRpcError.InternalError, -32603, "Internal error")
+                new ErrorFactoryCase("ParseError", JsonRpcError.ParseError, -32700, "Parse error"),
+                new ErrorFactoryCase("InvalidRequest", JsonRpcError.InvalidRequest, -32600, "Invalid request"),
+                new ErrorFactoryCase("MethodNotFound", JsonRpcError.MethodNotFound, -32601, "Method not found"),
+                new ErrorFactoryCase("InvalidParams", JsonRpcError.InvalidParams, -32602, "Invalid params"),
+                new ErrorFactoryCase("InternalError", JsonRpcError.InternalError, -32603, "Internal error")
             })
             {
-                cases.Add(Case(suiteId, $"ErrorFactory{name}", $"{name} creates the standard JSON-RPC error", ct =>
+                cases.Add(Case(suiteId, $"ErrorFactory{factory.Name}", $"{factory.Name} creates the standard JSON-RPC error", ct =>
                 {
-                    JsonRpcError error = create();
-                    TestAssert.Equal(code, error.Code);
-                    TestAssert.Equal(message, error.Message);
+                    JsonRpcError error = factory.Create();
+                    TestAssert.Equal(factory.Code, error.Code);
+                    TestAssert.Equal(factory.Message, error.Message);
                     TestAssert.Null(error.Data, "Factory errors should not include data.");
                     return Task.CompletedTask;
                 }));

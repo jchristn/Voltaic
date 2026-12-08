@@ -419,8 +419,12 @@ namespace Voltaic.Core
                 while (!token.IsCancellationRequested && _Stream != null)
                 {
                     // Read a complete message using LSP-style framing
-                    (string? message, byte[] newBuffer, int newOffset, int newCount) = await MessageFraming.ReadMessageAsync(
+                    MessageFrameReadResult frame = await MessageFraming.ReadFrameAsync(
                         _Stream, buffer, bufferOffset, bufferCount, token, _MaxMessageSize).ConfigureAwait(false);
+                    string? message = frame.Message;
+                    byte[] newBuffer = frame.Buffer;
+                    int newOffset = frame.NewOffset;
+                    int newCount = frame.NewCount;
 
                     // Update buffer reference in case it was resized
                     buffer = newBuffer;

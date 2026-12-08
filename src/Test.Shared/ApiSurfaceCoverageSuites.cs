@@ -105,6 +105,7 @@ namespace Test.Shared
                             "Voltaic.Core.JsonRpcResponseEventArgs",
                             "Voltaic.Core.JsonRpcServer",
                             "Voltaic.Core.LoopbackAddresses",
+                            "Voltaic.Core.MessageFrameReadResult",
                             "Voltaic.Core.MessageFraming",
                             "Voltaic.Core.OriginPolicy",
                             "Voltaic.Core.ProxyProtocolCommandEnum",

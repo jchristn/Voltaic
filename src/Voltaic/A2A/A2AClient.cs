@@ -613,7 +613,7 @@ namespace Voltaic.A2A
         public Task<AgentTask> GetTaskAsync(GetTaskRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            string query = BuildQuery(("historyLength", request.HistoryLength?.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            string query = BuildQuery(QueryParameter("historyLength", request.HistoryLength?.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             return GetJsonAsync<AgentTask>($"/tasks/{Uri.EscapeDataString(request.Id)}{query}", token);
         }
 
@@ -631,13 +631,13 @@ namespace Voltaic.A2A
         {
             request ??= new ListTasksRequest();
             string query = BuildQuery(
-                ("contextId", request.ContextId),
-                ("status", SerializeTaskState(request.Status)),
-                ("pageSize", request.PageSize?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                ("pageToken", request.PageToken),
-                ("historyLength", request.HistoryLength?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                ("statusTimestampAfter", request.StatusTimestampAfter?.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture)),
-                ("includeArtifacts", request.IncludeArtifacts?.ToString().ToLowerInvariant()));
+                QueryParameter("contextId", request.ContextId),
+                QueryParameter("status", SerializeTaskState(request.Status)),
+                QueryParameter("pageSize", request.PageSize?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                QueryParameter("pageToken", request.PageToken),
+                QueryParameter("historyLength", request.HistoryLength?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                QueryParameter("statusTimestampAfter", request.StatusTimestampAfter?.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture)),
+                QueryParameter("includeArtifacts", request.IncludeArtifacts?.ToString().ToLowerInvariant()));
             return GetJsonAsync<ListTasksResponse>($"/tasks{query}", token);
         }
 
@@ -937,18 +937,23 @@ namespace Voltaic.A2A
             throw new HttpRequestException($"A2A REST request failed with HTTP {(int)response.StatusCode}: {response.ReasonPhrase}");
         }
 
-        private static string BuildQuery(params (string Name, string? Value)[] values)
+        private static string BuildQuery(params KeyValuePair<string, string?>[] values)
         {
             List<string> parts = new List<string>();
-            foreach ((string name, string? value) in values)
+            foreach (KeyValuePair<string, string?> pair in values)
             {
-                if (!String.IsNullOrEmpty(value))
+                if (!String.IsNullOrEmpty(pair.Value))
                 {
-                    parts.Add(Uri.EscapeDataString(name) + "=" + Uri.EscapeDataString(value));
+                    parts.Add(Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(pair.Value));
                 }
             }
 
             return parts.Count == 0 ? string.Empty : "?" + String.Join("&", parts);
+        }
+
+        private static KeyValuePair<string, string?> QueryParameter(string name, string? value)
+        {
+            return new KeyValuePair<string, string?>(name, value);
         }
 
         private static string? SerializeTaskState(TaskState? state)

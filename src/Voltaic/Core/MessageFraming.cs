@@ -34,6 +34,9 @@ namespace Voltaic.Core
         /// <param name="token">Cancellation token.</param>
         /// <param name="maxMessageSize">The largest body accepted, in bytes; a larger Content-Length throws <see cref="InvalidDataException"/> before the body is read.</param>
         /// <returns>A tuple containing the message string, updated buffer (may be resized), and buffer state (offset, count).</returns>
+        /// <exception cref="InvalidDataException">Thrown when the data is not a valid LSP-framed message, the header exceeds 1024 bytes, or the body exceeds <paramref name="maxMessageSize"/>.</exception>
+        /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled during a read.</exception>
+        [Obsolete("Use ReadFrameAsync, which returns MessageFrameReadResult. ReadMessageAsync will be removed in the next major version.")]
         public static async Task<(string? message, byte[] buffer, int newOffset, int newCount)> ReadMessageAsync(
             Stream stream,
             byte[] buffer,
@@ -42,11 +45,41 @@ namespace Voltaic.Core
             CancellationToken token,
             int maxMessageSize = Int32.MaxValue)
         {
+            MessageFrameReadResult result = await ReadFrameAsync(stream, buffer, bufferOffset, bufferCount, token, maxMessageSize).ConfigureAwait(false);
+            return (result.Message, result.Buffer, result.NewOffset, result.NewCount);
+        }
+
+        /// <summary>
+        /// Reads a complete LSP-framed message from a stream.
+        /// Handles partial reads, buffering, and multiple messages in the buffer: pass the returned
+        /// <see cref="MessageFrameReadResult.Buffer"/>, <see cref="MessageFrameReadResult.NewOffset"/>, and
+        /// <see cref="MessageFrameReadResult.NewCount"/> to the next call.
+        /// Not thread-safe for concurrent calls on the same stream or buffer.
+        /// </summary>
+        /// <param name="stream">The stream to read from. Must not be null.</param>
+        /// <param name="buffer">A reusable buffer for reading (see <see cref="CreateBuffer"/>). Will be replaced by a larger buffer when a message does not fit. Must not be null.</param>
+        /// <param name="bufferOffset">Current offset in the buffer containing unprocessed data. Minimum 0.</param>
+        /// <param name="bufferCount">Number of unprocessed bytes in the buffer. Minimum 0.</param>
+        /// <param name="token">Cancellation token.</param>
+        /// <param name="maxMessageSize">The largest body accepted, in bytes; a larger Content-Length throws <see cref="InvalidDataException"/> before the body is read. Default is <see cref="Int32.MaxValue"/>.</param>
+        /// <returns>
+        /// The read result. <see cref="MessageFrameReadResult.Message"/> is null when no complete message is available yet
+        /// (call again with the returned buffer state) or when the stream ended (<see cref="MessageFrameReadResult.NewCount"/> is 0).
+        /// </returns>
+        /// <exception cref="InvalidDataException">Thrown when the data is not a valid LSP-framed message, the header exceeds 1024 bytes, or the body exceeds <paramref name="maxMessageSize"/>.</exception>
+        /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled during a read.</exception>
+        public static async Task<MessageFrameReadResult> ReadFrameAsync(
+            Stream stream,
+            byte[] buffer,
+            int bufferOffset,
+            int bufferCount,
+            CancellationToken token,
+            int maxMessageSize = Int32.MaxValue)
+        {
             // Try to find a complete message in the current buffer first
-            (bool success, string? message, int newOffset, int newCount) result = TryExtractMessage(buffer, bufferOffset, bufferCount, maxMessageSize);
-            if (result.success)
+            if (TryExtractMessage(buffer, bufferOffset, bufferCount, maxMessageSize, out string? message, out int newOffset, out int newCount))
             {
-                return (result.message, buffer, result.newOffset, result.newCount);
+                return new MessageFrameReadResult(message, buffer, newOffset, newCount);
             }
 
             // Need to read more data
@@ -71,34 +104,40 @@ namespace Voltaic.Core
             if (bytesRead == 0)
             {
                 // Stream closed
-                return (null, buffer, 0, 0);
+                return new MessageFrameReadResult(null, buffer, 0, 0);
             }
 
             bufferCount += bytesRead;
 
             // Try to extract message again
-            result = TryExtractMessage(buffer, 0, bufferCount, maxMessageSize);
-            if (result.success)
+            if (TryExtractMessage(buffer, 0, bufferCount, maxMessageSize, out message, out newOffset, out newCount))
             {
-                return (result.message, buffer, result.newOffset, result.newCount);
+                return new MessageFrameReadResult(message, buffer, newOffset, newCount);
             }
 
             // Still no complete message - caller should call again
-            return (null, buffer, 0, bufferCount);
+            return new MessageFrameReadResult(null, buffer, 0, bufferCount);
         }
 
         /// <summary>
         /// Attempts to extract a complete LSP-framed message from a buffer.
         /// </summary>
-        private static (bool success, string? message, int newOffset, int newCount) TryExtractMessage(
+        private static bool TryExtractMessage(
             byte[] buffer,
             int offset,
             int count,
-            int maxMessageSize)
+            int maxMessageSize,
+            out string? message,
+            out int newOffset,
+            out int newCount)
         {
+            message = null;
+            newOffset = offset;
+            newCount = count;
+
             if (count < 4) // Minimum: "C\r\n\r\n" is not realistic, but at least need something
             {
-                return (false, null, offset, count);
+                return false;
             }
 
             // Fail fast on anything that cannot be an LSP header, such as an HTTP request line.
@@ -114,7 +153,7 @@ namespace Voltaic.Core
                     // Header too large, this is probably invalid
                     throw new InvalidDataException("Message header exceeds maximum size");
                 }
-                return (false, null, offset, count);
+                return false;
             }
 
             // Parse Content-Length from header
@@ -138,17 +177,17 @@ namespace Voltaic.Core
             if (count < totalBytesNeeded)
             {
                 // Don't have complete message yet
-                return (false, null, offset, count);
+                return false;
             }
 
             // Extract the message body
-            string message = Encoding.UTF8.GetString(buffer, bodyStart, contentLength);
+            message = Encoding.UTF8.GetString(buffer, bodyStart, contentLength);
 
             // Calculate new buffer position
-            int newOffset = offset + totalBytesNeeded;
-            int newCount = count - totalBytesNeeded;
+            newOffset = offset + totalBytesNeeded;
+            newCount = count - totalBytesNeeded;
 
-            return (true, message, newOffset, newCount);
+            return true;
         }
 
         /// <summary>
