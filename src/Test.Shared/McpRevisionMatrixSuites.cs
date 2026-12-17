@@ -241,7 +241,7 @@ namespace Test.Shared
             TestAssert.False(seen.Contains(id), message);
         }
 
-        private static bool AnswerServerRequest(IMcpRawChannel channel, string line)
+        internal static bool AnswerServerRequest(IMcpRawChannel channel, string line)
         {
             using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(line);
             System.Text.Json.JsonElement root = document.RootElement;

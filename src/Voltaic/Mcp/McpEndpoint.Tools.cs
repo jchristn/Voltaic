@@ -102,19 +102,14 @@ namespace Voltaic.Mcp
 
             if (tool == null)
             {
-                throw McpProtocolException.InvalidParams($"Tool '{toolName}' was not found.");
+                return await CallUnknownToolAsync(toolName, toolArguments, telemetry, token).ConfigureAwait(false);
             }
 
             telemetry?.SetTool(tool.Definition.Name);
 
             // Tool invocations are rate-limited per client (MCP security considerations); the model can back off.
-            if (!_RateLimiter.TryAcquire(RateLimitClient(), "tools", RateLimits.ToolCallsPerSecond))
-            {
-                McpToolCallResult limited = McpToolCallResult.FromText($"Tool '{toolName}' was not run: the rate limit of {RateLimits.ToolCallsPerSecond} tool calls per second was exceeded. Try again shortly.");
-                limited.IsError = true;
-                telemetry?.SetOutcome(McpToolCallTelemetry.OutcomeRateLimited);
-                return limited;
-            }
+            McpToolCallResult? limited = TryAcquireToolCall(toolName, telemetry);
+            if (limited != null) return limited;
 
             // Input validation failures are tool execution errors, not protocol errors: the MCP specification
             // (2025-11-25 and later) reports them as a result with isError true so the model can read the message
@@ -162,14 +157,7 @@ namespace Voltaic.Mcp
                 }
                 catch (Exception handlerError)
                 {
-                    stage?.Fail(handlerError);
-                    telemetry?.SetOutcome(McpToolCallTelemetry.OutcomeHandlerException, VoltaicInstruments.ErrorTypeOf(handlerError));
-                    // API failures and business-logic errors are tool execution errors (MCP 2025-06-18 and later):
-                    // a result with isError true carries the message to the model so it can react, instead of a
-                    // JSON-RPC protocol error the client may not show to the model.
-                    McpToolCallResult failed = McpToolCallResult.FromText(FormatToolError(toolName, handlerError, IncludeToolExceptionMessages, ErrorLog));
-                    failed.IsError = true;
-                    return failed;
+                    return FailedToolCall(toolName, handlerError, stage, telemetry);
                 }
             }
 
@@ -225,6 +213,75 @@ namespace Voltaic.Mcp
             }
 
             return McpToolCallResult.FromText(VoltaicJsonSerializer.Serialize(result));
+        }
+
+        // A tools/call for a name that is not registered: the host's handler may answer it; otherwise it is the -32602
+        // error MCP defines. The name came from the client, so telemetry keeps the _OTHER tool label.
+        private async Task<object> CallUnknownToolAsync(string toolName, RpcParameters? toolArguments, McpToolCallTelemetry? telemetry, CancellationToken token)
+        {
+            Func<McpUnknownToolCall, CancellationToken, Task<McpToolCallResult?>>? handler = UnknownToolHandler;
+            McpToolCallResult? result = null;
+            if (handler != null)
+            {
+                McpToolCallResult? limited = TryAcquireToolCall(toolName, telemetry);
+                if (limited != null) return limited;
+
+                McpUnknownToolCall call = new McpUnknownToolCall(toolName)
+                {
+                    Arguments = toolArguments,
+                    ProtocolVersion = McpRequestScope.Current?.ProtocolVersion,
+                    Caller = RpcCallContext.Current
+                };
+
+                telemetry?.SetOutcome(McpToolCallTelemetry.OutcomeUnknownTool);
+                using (McpToolCallContext.Push(new McpToolCallContext(toolName, null, null, false, McpRequestScope.Current)))
+                using (VoltaicOperation? stage = telemetry?.StartStage("execute"))
+                {
+                    try
+                    {
+                        result = await handler(call, token).ConfigureAwait(false);
+                    }
+                    catch (McpProtocolException protocolError)
+                    {
+                        stage?.Fail(protocolError);
+                        throw;
+                    }
+                    catch (OperationCanceledException cancelled) when (token.IsCancellationRequested)
+                    {
+                        stage?.Fail(cancelled);
+                        throw;
+                    }
+                    catch (Exception handlerError)
+                    {
+                        return FailedToolCall(toolName, handlerError, stage, telemetry);
+                    }
+                }
+            }
+
+            telemetry?.SetOutcome(McpToolCallTelemetry.OutcomeUnknownTool);
+            return result ?? throw McpProtocolException.InvalidParams($"Tool '{toolName}' was not found.");
+        }
+
+        // Takes a tool-call permit for the client, or returns the result that tells the model to back off.
+        private McpToolCallResult? TryAcquireToolCall(string toolName, McpToolCallTelemetry? telemetry)
+        {
+            if (_RateLimiter.TryAcquire(RateLimitClient(), "tools", RateLimits.ToolCallsPerSecond)) return null;
+            McpToolCallResult limited = McpToolCallResult.FromText($"Tool '{toolName}' was not run: the rate limit of {RateLimits.ToolCallsPerSecond} tool calls per second was exceeded. Try again shortly.");
+            limited.IsError = true;
+            telemetry?.SetOutcome(McpToolCallTelemetry.OutcomeRateLimited);
+            return limited;
+        }
+
+        // API failures and business-logic errors are tool execution errors (MCP 2025-06-18 and later): a result with
+        // isError true carries the message to the model so it can react, instead of a JSON-RPC protocol error the client
+        // may not show to the model.
+        private McpToolCallResult FailedToolCall(string toolName, Exception handlerError, VoltaicOperation? stage, McpToolCallTelemetry? telemetry)
+        {
+            stage?.Fail(handlerError);
+            telemetry?.SetOutcome(McpToolCallTelemetry.OutcomeHandlerException, VoltaicInstruments.ErrorTypeOf(handlerError));
+            McpToolCallResult failed = McpToolCallResult.FromText(FormatToolError(toolName, handlerError, IncludeToolExceptionMessages, ErrorLog));
+            failed.IsError = true;
+            return failed;
         }
 
         // Handshake-era sessions see a typeless object-only output schema as "type": "object" (McpVersionCompatibility),

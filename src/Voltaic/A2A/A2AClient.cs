@@ -412,6 +412,16 @@ namespace Voltaic.A2A
                         httpResponse.EnsureSuccessStatusCode();
                     }
                 }
+
+                // A server may answer a request it refuses with a plain JSON-RPC error instead of a stream.
+                if (StringComparer.OrdinalIgnoreCase.Equals(httpResponse.Content.Headers.ContentType?.MediaType, "application/json"))
+                {
+                    using (httpResponse)
+                    {
+                        ThrowIfJsonRpcErrorBody(await httpResponse.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        throw new A2AProtocolException(A2AErrorCode.InvalidAgentResponse, "The agent answered a streaming request with JSON instead of an event stream.");
+                    }
+                }
             }
             catch (Exception ex)
             {

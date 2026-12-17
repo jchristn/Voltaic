@@ -115,6 +115,24 @@ namespace Sample.McpServer
             return (object)(value * value);
         };
 
+        // Tools an earlier version of this server published under another name.
+        private static readonly Dictionary<string, string> _RenamedTools = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            { "sum", "add" },
+            { "product", "multiply" }
+        };
+
+        // Clients cache tool lists and models repeat names from earlier in a conversation. Naming the replacement lets
+        // the model correct itself; returning null keeps the standard "was not found" error.
+        private static Task<McpToolCallResult?> AnswerUnknownToolAsync(McpUnknownToolCall call, CancellationToken token)
+        {
+            if (!_RenamedTools.TryGetValue(call.Name, out string? newName)) return Task.FromResult<McpToolCallResult?>(null);
+
+            McpToolCallResult result = McpToolCallResult.FromText($"'{call.Name}' is now called '{newName}'. Call '{newName}' with the same arguments.");
+            result.IsError = true;
+            return Task.FromResult<McpToolCallResult?>(result);
+        }
+
         static async Task Main(string[] args)
         {
             Console.WriteLine("=== Voltaic MCP Sample Server ===");
@@ -155,6 +173,11 @@ namespace Sample.McpServer
             httpServer.Log += (sender, message) => Console.WriteLine($"[HTTP] {message}");
             tcpServer.Log += (sender, message) => Console.WriteLine($"[TCP] {message}");
             wsServer.Log += (sender, message) => Console.WriteLine($"[WS] {message}");
+
+            // Answer calls that still use a tool's old name
+            httpServer.UnknownToolHandler = AnswerUnknownToolAsync;
+            tcpServer.UnknownToolHandler = AnswerUnknownToolAsync;
+            wsServer.UnknownToolHandler = AnswerUnknownToolAsync;
 
             // Register custom tools on HTTP server (uses RegisterTool for MCP protocol)
             RegisterHttpTools(httpServer);

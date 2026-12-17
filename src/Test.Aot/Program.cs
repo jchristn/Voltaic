@@ -32,6 +32,7 @@ namespace Test.Aot
             {
                 McpServer stdioServer = new McpServer(includeDiagnosticTools: true);
                 McpTools.Register(stdioServer.RegisterTool, stdioServer.RegisterResource, stdioServer.RegisterPrompt);
+                stdioServer.UnknownToolHandler = McpTools.AnswerUnknownToolAsync;
                 await stdioServer.RunAsync().ConfigureAwait(false);
                 return 0;
             }
@@ -97,6 +98,7 @@ namespace Test.Aot
             int port = FreePort();
             using McpTcpServer server = new McpTcpServer(IPAddress.Loopback, port, includeDiagnosticTools: true);
             McpTools.Register(server.RegisterTool, server.RegisterResource, server.RegisterPrompt);
+            server.UnknownToolHandler = McpTools.AnswerUnknownToolAsync;
             using CancellationTokenSource stop = new CancellationTokenSource();
             Task serverTask = server.StartAsync(stop.Token);
 
@@ -116,6 +118,7 @@ namespace Test.Aot
             int port = FreePort();
             using McpWebsocketsServer server = new McpWebsocketsServer("localhost", port, "/mcp", includeDiagnosticTools: true);
             McpTools.Register(server.RegisterTool, server.RegisterResource, server.RegisterPrompt);
+            server.UnknownToolHandler = McpTools.AnswerUnknownToolAsync;
             using CancellationTokenSource stop = new CancellationTokenSource();
             Task serverTask = server.StartAsync(stop.Token);
 
@@ -141,6 +144,7 @@ namespace Test.Aot
             int port = FreePort();
             using McpHttpServer server = new McpHttpServer("localhost", port, includeDiagnosticTools: true);
             McpTools.Register(server.RegisterTool, server.RegisterResource, server.RegisterPrompt);
+            server.UnknownToolHandler = McpTools.AnswerUnknownToolAsync;
             using CancellationTokenSource stop = new CancellationTokenSource();
             Task serverTask = server.StartAsync(stop.Token);
 
@@ -165,6 +169,7 @@ namespace Test.Aot
             int port = FreePort();
             using McpHttpServer server = new McpHttpServer("localhost", port, includeDiagnosticTools: true);
             McpTools.Register(server.RegisterTool, server.RegisterResource, server.RegisterPrompt);
+            server.UnknownToolHandler = McpTools.AnswerUnknownToolAsync;
             using CancellationTokenSource stop = new CancellationTokenSource();
             Task serverTask = server.StartAsync(stop.Token);
 
@@ -208,6 +213,21 @@ namespace Test.Aot
 
             McpToolCallResult echo = await CallToolAsync(caller, "echo", new Dictionary<string, object?> { { "message", "native" } }).ConfigureAwait(false);
             Check("diagnostic echo tool", TextOf(echo).Contains("native", StringComparison.Ordinal), TextOf(echo));
+
+            McpToolCallResult renamed = await CallToolAsync(caller, "sum", new AddArguments { A = 9, B = 0 }).ConfigureAwait(false);
+            Check("unknown-tool handler", renamed.StructuredContent is JsonElement answered && answered.GetProperty("total").GetDouble() == 9);
+
+            bool unknownTool = false;
+            try
+            {
+                await CallToolAsync(caller, "missing", new Dictionary<string, object?>()).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex.Message.Contains("was not found", StringComparison.Ordinal))
+            {
+                unknownTool = true;
+            }
+
+            Check("unknown tool without an answer", unknownTool);
 
             string unregistered;
             try

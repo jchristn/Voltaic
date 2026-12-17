@@ -33,6 +33,7 @@ namespace Voltaic.A2A
         private readonly IA2ATaskStore _TaskStore;
         private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, TaskPushNotificationConfig>> _PushConfigs = new ConcurrentDictionary<string, ConcurrentDictionary<string, TaskPushNotificationConfig>>(StringComparer.Ordinal);
         private readonly A2ATaskEventNotifier _Notifier = new A2ATaskEventNotifier();
+        private readonly A2ATaskGates _Gates = new A2ATaskGates();
         private HttpListener? _Listener;
         private CancellationTokenSource? _TokenSource;
         private Task? _ListenTask;
@@ -46,6 +47,8 @@ namespace Voltaic.A2A
         private Func<Uri, bool>? _PushNotificationUrlValidator;
         private int _PushNotificationTimeoutMs = 10000;
         private int _PushNotificationMaxAttempts = 3;
+        private int _MaxRequestBodySize = 16 * 1024 * 1024;
+        private TimeSpan _AgentCardMaxAge = A2ACardCaching.DefaultMaxAge;
 
         /// <summary>
         /// Gets or sets the public Agent Card, served without authentication at
@@ -171,6 +174,46 @@ namespace Voltaic.A2A
                 if (value < 1 || value > 10) throw new ArgumentOutOfRangeException(nameof(value), "The push notification attempt count must be between 1 and 10.");
                 _PushNotificationMaxAttempts = value;
             }
+        }
+
+        /// <summary>
+        /// Gets or sets whether a request must say which A2A protocol version it uses, in the
+        /// <see cref="A2AProtocol.VersionHeader"/> header or a query parameter of the same name. When false (the default), a
+        /// request without one is served as <c>1.0</c>. When true, it is refused with
+        /// <see cref="A2AErrorCode.VersionNotSupported"/>, which is what the specification asks for (a missing version
+        /// means 0.3). A version that is present but not in <see cref="A2AProtocol.SupportedVersions"/> is refused either
+        /// way. The public Agent Card never needs a version.
+        /// </summary>
+        public bool RequireVersionHeader { get; set; }
+
+        /// <summary>
+        /// Gets or sets the maximum size in bytes of one request body. A larger body gets HTTP 413 with the binding's usual
+        /// error body; a body that declares a larger <c>Content-Length</c> is refused before it is read. Files sent inline
+        /// count after base64 encoding. Default is 16 MiB (16777216 bytes). Minimum is 4096 bytes.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is below 4096.</exception>
+        public int MaxRequestBodySize
+        {
+            get => _MaxRequestBodySize;
+            set
+            {
+                if (value < 4096) throw new ArgumentOutOfRangeException(nameof(value), "The maximum request body size must be at least 4096 bytes.");
+                _MaxRequestBodySize = value;
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets how long a client may reuse the public Agent Card before it asks again, sent as
+        /// <c>Cache-Control: public, max-age</c>. The card always has an <c>ETag</c>, so asking again costs little when
+        /// nothing changed (HTTP 304). Lower this before changing <see cref="AgentCard"/> at run time;
+        /// <see cref="TimeSpan.Zero"/> sends <c>no-cache</c>, which makes clients ask every time. The extended card is never
+        /// cached. Default is 5 minutes. Minimum is zero, maximum is 365 days.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
+        public TimeSpan AgentCardMaxAge
+        {
+            get => _AgentCardMaxAge;
+            set => _AgentCardMaxAge = A2ACardCaching.Validate(value);
         }
 
         /// <summary>
@@ -427,16 +470,22 @@ namespace Voltaic.A2A
 
                     if (context.Request.HttpMethod == "GET" && StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.AgentCardPath))
                     {
-                        await SendJsonAsync(context, AgentCard, token).ConfigureAwait(false);
+                        await SendAgentCardAsync(context, token).ConfigureAwait(false);
                         return;
                     }
 
                     RouteOf(context.Request.HttpMethod, path, out string? restMethod);
-                    if (restMethod != null) restOperation = StartBindingOperation(VoltaicTelemetryNames.TransportA2AHttpJson, restMethod);
+                    if (restMethod != null)
+                    {
+                        restOperation = StartBindingOperation(VoltaicTelemetryNames.TransportA2AHttpJson, restMethod);
+                        A2AProtocolException? refused = A2AVersionCheck.Check(RequestedVersion(context.Request), RequireVersionHeader, VoltaicTelemetryNames.TransportA2AHttpJson);
+                        if (refused != null) throw refused;
+                    }
 
                     if (context.Request.HttpMethod == "GET" && StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.ExtendedAgentCardPath))
                     {
                         AgentCard extended = GetExtendedAgentCard();
+                        context.Response.AddHeader("Cache-Control", A2ACardCaching.PrivateCacheControl);
                         await SendJsonAsync(context, extended, token).ConfigureAwait(false);
                         return;
                     }
@@ -454,6 +503,12 @@ namespace Voltaic.A2A
 
                     await SendTextAsync(context, 404, "Not found", token).ConfigureAwait(false);
                 }
+            }
+            catch (A2AStreamFailedException ex)
+            {
+                restOperation?.Fail(ex.Cause);
+                LogMessage($"A2A stream error: {ex.Message}");
+                context.Response.Abort();
             }
             catch (Exception ex)
             {
@@ -486,6 +541,16 @@ namespace Voltaic.A2A
             operation?.SetSpanTag(VoltaicTelemetryNames.AttrRpcSystem, transport == VoltaicTelemetryNames.TransportA2AGrpc ? "grpc" : "jsonrpc");
             return operation;
         }
+
+        /// <summary>
+        /// Gets or sets the lifetime of a server that hosts this one without starting it (the gRPC server); null when there
+        /// is none.
+        /// </summary>
+        internal CancellationToken? HostToken { get; set; }
+
+        // The token agent work runs on when it may outlive the request that started it: the running server's lifetime. Used
+        // in-process, without a running server, there is none and the caller's token is all there is.
+        private CancellationToken? ServerLifetime => _TokenSource?.Token ?? HostToken;
 
         private void LogMessage(string message)
         {

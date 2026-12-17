@@ -33,13 +33,15 @@ namespace Test.A2AServer
             using A2AHttpServer server = new A2AHttpServer("localhost", port, publicCard, agent, taskStore)
             {
                 ExtendedAgentCard = extendedCard,
-                EnableCors = true
+                EnableCors = true,
+                RequireVersionHeader = args.Contains("--require-version")
             };
             server.Log += (_, message) => Console.WriteLine(message);
 
             using A2AGrpcServer grpcServer = new A2AGrpcServer("localhost", grpcPort, publicCard, agent, taskStore)
             {
-                ExtendedAgentCard = extendedCard
+                ExtendedAgentCard = extendedCard,
+                RequireVersionHeader = args.Contains("--require-version")
             };
             grpcServer.Log += (_, message) => Console.WriteLine(message);
 

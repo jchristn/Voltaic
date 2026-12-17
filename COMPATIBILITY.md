@@ -1,11 +1,11 @@
-# MCP Compatibility Matrix
+# Compatibility Matrix
 
-This document records how Voltaic conforms to each published MCP specification revision: which transports are supported, the status of every requirement area, the relaxations made deliberately to simplify integration, and the optional features not implemented. It is updated with every release.
+This document records how Voltaic conforms to each published MCP specification revision (sections 1 to 5) and to A2A 1.0 (section 6): which transports are supported, the status of every requirement area, the relaxations made deliberately to simplify integration, and the optional features not implemented. It is updated with every release.
 
-- **Voltaic version:** 2.4.0. v2.2.0 (telemetry), v2.2.1 (dependencies), v2.3.0 (Native AOT and trimming support; the JSON Voltaic writes is unchanged), and v2.4.0 (caller-supplied HTTP handler on the MCP HTTP and WebSocket clients) change no protocol behavior, so the requirement status below is the v2.1.13 review's.
+- **Voltaic version:** 2.6.0. v2.6.0 adds `UnknownToolHandler` to the MCP servers (without a handler nothing changes) and fixes A2A conformance; v2.5.0 adds PROXY protocol v2 below the MCP layer. v2.2.0 (telemetry), v2.2.1 (dependencies), v2.3.0 (Native AOT and trimming support; the JSON Voltaic writes is unchanged), and v2.4.0 (caller-supplied HTTP handler on the MCP HTTP and WebSocket clients) change no protocol behavior, so the requirement status below is the v2.1.13 review's.
 - **Last reviewed:** 2026-09-26. The v2.1.12 source was reviewed line by line against every MUST, MUST NOT, SHOULD, and SHOULD NOT requirement of each revision (four independent reviews: lifecycle and stream transports, Streamable HTTP and authorization, server features and data model, and the stateless revision); v2.1.13 resolves each finding, and each resolution is covered by a test. The unreleased v2.1.13 was then reviewed the same way, and its findings are resolved in this release too.
 - **Revisions covered:** `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, `2026-07-28`
-- **Interoperability verified with:** MCP Inspector CLI 2.8.0, the official Python MCP SDK 2.2.0 (as client and server; as client on each handshake revision, `2024-11-05` through `2025-11-25`, over HTTP and stdio, and on `2026-07-28`, including `subscriptions/listen`), Claude Code 2.1.281, the official A2A Python SDK 1.1.5
+- **Interoperability verified with:** MCP Inspector CLI 2.8.0, the official Python MCP SDK 2.2.0 (as client and server; as client on each handshake revision, `2024-11-05` through `2025-11-25`, over HTTP and stdio, and on `2026-07-28`, including `subscriptions/listen`), Claude Code 2.1.281, the official A2A Python SDK 1.1.5 (v2.6.0: as client over JSON-RPC, HTTP+JSON, and gRPC, and as server over JSON-RPC and HTTP+JSON). The v2.6.0 unknown-tool handler was checked with the Python MCP SDK 2.2.0; MCP Inspector does not send calls for tools a server does not list
 
 Legend: ✅ conforms · — requirement does not exist in that revision (not applicable) · ❌ optional feature not implemented
 
@@ -85,6 +85,8 @@ These accept input the specification says a client should not send, are stricter
 | **Stricter than required:** tools must have a description, and tool names must be 1-128 characters of letters, digits, `_`, `-`, and `.`; `RegisterTool` rejects an `x-mcp-header` integer whose schema bounds exceed the JavaScript safe range; `pattern` rejects Unicode properties other than general categories, `Any`, `ASCII`, and `Assigned` (script and binary properties such as `\p{Script=Greek}` or `\p{Alphabetic}`) and groups nested more than 500 deep; a number whose written exponent has more than 1,000 digits fails validation, and a schema bound with one, or a `multipleOf` with more than 1,000 significant digits, is rejected at registration; a tool argument string or property name with an unpaired UTF-16 surrogate (not valid Unicode; I-JSON forbids it) fails input validation wherever it appears, and such a string in other parameters is `-32602` | All | The description is optional and the name rules are a SHOULD; enforcing them keeps tools portable. A rejected pattern fails at registration, never by validating differently. `McpHttpClient` applies only the specification's `x-mcp-header` rules to other servers' tools |
 | While a span is recorded (a collector subscribed to the `Voltaic` activity source), MCP stdio, TCP, and WebSocket clients add `traceparent` and `tracestate` to each request's `params._meta`, and servers continue a trace from them (v2.2.0) | All | The OpenTelemetry MCP semantic conventions place W3C trace context in `_meta`; `_meta` keys outside the reserved prefixes are open to implementations. `VoltaicTelemetry.PropagateTraceContext = false` turns it off |
 
+| `UnknownToolHandler` may answer a call to an unregistered tool with a tool result; without one, the call gets `-32602` (v2.6.0, suite `Mcp.UnknownTool`) | All | The specification suggests a protocol error for unknown tools. A host that sets the handler chooses to answer instead, so a model can correct a name it remembers |
+
 ## 4. Documentation status
 
 The README, XML documentation, and CHANGELOG match the behavior above as of this release. Earlier CHANGELOG entries describe the behavior of their own releases.
@@ -100,3 +102,33 @@ The README, XML documentation, and CHANGELOG match the behavior above as of this
 | Tasks (the server does not run tools as tasks; models only) | 2025-11-25, 2026-07-28 |
 | Authorization server (including the 2025-03-26 metadata and fallback endpoints) and client-side OAuth flow | 2025-03-26 to 2026-07-28 |
 | HTTPS listening in `McpHttpServer` (terminate TLS in a proxy) | All HTTP |
+
+## 6. A2A 1.0
+
+Every row applies to JSON-RPC, HTTP+JSON, and gRPC unless it says otherwise.
+
+| Requirement | Status | Suites |
+|---|:-:|---|
+| Streams end when the task reaches a terminal state, and interrupted states keep them open | ✅ | `A2A.Streams` |
+| A subscription starts with the current task, then every later event in order, the same for every subscriber | ✅ | `A2A.Streams` |
+| Subscribing to a terminal task is `UnsupportedOperation`, and to an unknown one `TaskNotFound` | ✅ | `A2A.Streams` |
+| A client may disconnect and subscribe again while the task runs | ✅ | `A2A.Streams` |
+| A terminal task does not change | ✅ | `A2A.Streams` |
+| The requested version is checked on every operation, comparing `Major.Minor` (`A2A-Version` header or parameter, `a2a-version` metadata) | ✅ | `A2A.Version` |
+| `VersionNotSupported` names the supported versions | ✅ | `A2A.Version` |
+| Streaming operations are refused when the card does not declare streaming | Partly, see below | `A2A.Streams` |
+| The Agent Card has `ETag` and `Cache-Control`, and conditional requests get 304 (HTTP) | ✅ | `A2A.Limits` |
+| A card signature's `header` is a JSON object | ✅ | `A2A.Limits` |
+| Error codes and HTTP statuses, push notification configs and delivery | ✅ | `A2A.Protocol`, `A2A.Limits` |
+
+Deliberate relaxations:
+
+- A request without a version is served as 1.0. The specification reads a missing version as 0.3, which would refuse clients that work today. `RequireVersionHeader = true` refuses it.
+- Only `capabilities.streaming: false` disables streaming. The specification also asks for an error when the capability is not declared, but agents whose card never set it have been streaming.
+
+Not implemented:
+
+- Tasks are not scoped to the caller that created them: any caller that passes `AuthenticationHandler` can read, list, and cancel every task. Authorize in the agent or the `IA2ATaskStore` when callers must not see each other's tasks.
+- Creating or verifying Agent Card signatures. Voltaic carries them unchanged.
+- A repeated `messageId` runs the agent again. Deduplication is optional in the specification.
+- gRPC errors other than `VersionNotSupported` carry no `google.rpc.ErrorInfo` detail, only the status and message.

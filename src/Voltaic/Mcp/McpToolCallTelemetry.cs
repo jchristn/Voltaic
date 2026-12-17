@@ -19,6 +19,7 @@ namespace Voltaic.Mcp
         internal const string OutcomeInputRequired = "input_required";
         internal const string OutcomeInvalidOutput = "invalid_output";
         internal const string OutcomeProtocolError = "protocol_error";
+        internal const string OutcomeUnknownTool = "unknown_tool";
 
         private readonly long _Start = Stopwatch.GetTimestamp();
         private string _ToolLabel = VoltaicTelemetryNames.OtherValue;

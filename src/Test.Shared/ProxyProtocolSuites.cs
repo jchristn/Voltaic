@@ -223,8 +223,17 @@ namespace Test.Shared
             using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(Wait);
             byte[] buffer = new byte[8192];
-            int read = await raw.GetStream().ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
-            return Encoding.UTF8.GetString(buffer, 0, read);
+            string text = String.Empty;
+
+            // A framed reply is written as a header and a body, which may arrive in separate reads.
+            while (!text.Contains("\"jsonrpc\"") || !text.TrimEnd().EndsWith("}", StringComparison.Ordinal))
+            {
+                int read = await raw.GetStream().ReadAsync(buffer, timeout.Token).ConfigureAwait(false);
+                if (read == 0) break;
+                text += Encoding.UTF8.GetString(buffer, 0, read);
+            }
+
+            return text;
         }
 
         private static async Task ExpectClosedAsync(TcpClient raw, CancellationToken token)

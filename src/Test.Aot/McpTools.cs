@@ -14,6 +14,15 @@ namespace Test.Aot
     internal static class McpTools
     {
         /// <summary>
+        /// Answers calls of the unregistered tool <c>sum</c> with structured content and leaves other names to the server.
+        /// </summary>
+        internal static System.Threading.Tasks.Task<McpToolCallResult?> AnswerUnknownToolAsync(McpUnknownToolCall call, System.Threading.CancellationToken token)
+        {
+            McpToolCallResult? result = call.Name == "sum" ? McpToolCallResult.FromStructured(new SumResult { Total = call.Arguments?.GetDouble("a") ?? 0 }) : null;
+            return System.Threading.Tasks.Task.FromResult(result);
+        }
+
+        /// <summary>
         /// Registers the tools, resource, and prompt through the server's own methods.
         /// </summary>
         internal static void Register(

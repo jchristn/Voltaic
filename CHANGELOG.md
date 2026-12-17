@@ -1,5 +1,37 @@
 # Changelog
 
+## v2.6.0
+A2A 1.0 conformance fixes, and a way for MCP servers to answer calls to tools they no longer have. Existing code compiles and existing binaries load, but some A2A servers will behave differently: [UPGRADING.md](UPGRADING.md#upgrading-to-v260) lists every change.
+
+### MCP
+- `UnknownToolHandler` on `McpServer`, `McpHttpServer`, `McpTcpServer`, and `McpWebsocketsServer` answers a `tools/call` whose tool is not registered, for example to name a renamed tool's replacement. Without a handler, or when it returns null, the answer is the same `-32602` error as before. The new `McpUnknownToolCall` carries the name, arguments, protocol revision, and caller. See the README's [Answering calls to tools you no longer have](README.md#answering-calls-to-tools-you-no-longer-have).
+- Calls to unregistered tools have the telemetry outcome `unknown_tool`; before, they counted as `protocol_error`.
+
+### A2A streams and tasks
+- `SubscribeToTask` streams, and `SendStreamingMessage` streams whose task another caller ends, now end after the event with the terminal state. They used to stay open until the client gave up.
+- Events of one task are applied, saved, and announced one at a time, so a subscriber cannot miss or repeat an event while it joins, and a cancel cannot be overwritten by a handler that is still running. Events for a task that is already terminal are ignored and logged.
+- A streaming client that disconnects no longer stops its task's events from being saved. The handler keeps running and the client can subscribe again.
+- `returnImmediately` works over gRPC. The handler used to be canceled when the call returned.
+- A handler that throws during a streaming send leaves the task failed. It used to stay in its last state.
+- HTTP+JSON streams that fail before their first event answer with an error status and body. They used to send an open 200 response that never ended. `GET /tasks/{id}:subscribe`, the method the specification defines, works; it used to answer 404.
+- A card with `capabilities.streaming: false` refuses streaming operations with `UnsupportedOperation`.
+- `A2AClient` raises the error when a server answers a streaming request with a plain JSON-RPC error. It used to return an empty stream.
+
+### A2A versions, limits, and cards
+- A request for an unsupported `A2A-Version` is refused with `VersionNotSupported` on every operation and binding: `-32009` in JSON-RPC, HTTP 400 in HTTP+JSON, and `FAILED_PRECONDITION` with `grpc-status-details-bin` on gRPC. New: `A2AProtocol.SupportedVersions`, `A2AProtocolException.SupportedVersions`, and `RequireVersionHeader` (default false) on both servers.
+- `MaxRequestBodySize` on both servers (default 16 MiB). A larger body gets HTTP 413, or `RESOURCE_EXHAUSTED` on gRPC.
+- The public Agent Card is sent with an `ETag` and `Cache-Control` (`AgentCardMaxAge`, default 5 minutes), and a matching `If-None-Match` gets 304. The extended card is sent with `private, no-store`.
+- `AgentCardSignature.Header` is a JSON object on the wire, as the specification defines, so cards signed by other implementations can be read. The property is still a string holding JSON text, and the string form older versions wrote is still read.
+- `A2AHttpServer` forgets a webhook's delivery queue once it is empty; it used to keep one entry per webhook for its lifetime.
+- `A2AGrpcServer.Log` also reports background work: ignored events, handler failures after a call has returned, and push deliveries.
+
+### Tests
+- New suites `Mcp.UnknownTool` (16 cases), `A2A.Streams` (37), `A2A.Version` (13), and `A2A.Limits` (10). The A2A suites run over JSON-RPC, HTTP+JSON, and gRPC. 960 cases pass on net8.0 and net10.0 through the console, xUnit, and NUnit runners.
+- Test servers get ports that are free on both loopback addresses, so another process on `::1` cannot answer a test's requests.
+- The PROXY protocol suite reads a framed reply to its end; it could fail when the header and body arrived separately.
+- `Test.Aot` covers the unknown-tool handler; 81 of 81 checks pass as native binaries on net8.0 and net10.0 (osx-arm64).
+- Checked against the official A2A Python SDK 1.1.5 as client (all three bindings) and server (JSON-RPC and HTTP+JSON), and the official MCP Python SDK 2.2.0 for the unknown-tool handler.
+
 ## v2.5.0
 PROXY protocol v2 on the TCP servers, so `JsonRpcServer` and `McpTcpServer` behind a TCP load balancer see each client's real address. Off by default; adds API only, and existing code behaves exactly as before. See the README's [Behind a TCP load balancer](README.md#behind-a-tcp-load-balancer-proxy-protocol-v2).
 

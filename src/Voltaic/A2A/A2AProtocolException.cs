@@ -2,6 +2,8 @@ namespace Voltaic.A2A
 {
     using System;
     using System.Collections.Generic;
+    using System.Linq;
+    using System.Text.Json;
     using Voltaic.Core;
 
     /// <summary>
@@ -86,6 +88,13 @@ namespace Voltaic.A2A
         public object? ErrorData { get; }
 
         /// <summary>
+        /// Gets the A2A protocol versions the server supports, when <see cref="ErrorCode"/> is
+        /// <see cref="A2AErrorCode.VersionNotSupported"/> and the server named them. Read from <see cref="ErrorData"/> on
+        /// every binding. Empty otherwise; never null.
+        /// </summary>
+        public IReadOnlyList<string> SupportedVersions => ErrorCode == A2AErrorCode.VersionNotSupported ? ReadSupportedVersions(ErrorData) : Array.Empty<string>();
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="A2AProtocolException"/> class.
         /// </summary>
         /// <param name="code">The A2A error code.</param>
@@ -142,6 +151,32 @@ namespace Voltaic.A2A
         public static A2AProtocolException UnsupportedOperation(string message)
         {
             return new A2AProtocolException(A2AErrorCode.UnsupportedOperation, message);
+        }
+
+        // The data is a dictionary when the error was created here or came over gRPC, a JSON object with an array over
+        // JSON-RPC, and the google.rpc.Status details (with a comma-separated list) over HTTP+JSON.
+        private static IReadOnlyList<string> ReadSupportedVersions(object? data)
+        {
+            if (data is IDictionary<string, object?> values)
+            {
+                return values.TryGetValue(A2AVersionCheck.DataKey, out object? found)
+                    ? found is IEnumerable<string> versions ? versions.ToList() : ReadSupportedVersions(found)
+                    : Array.Empty<string>();
+            }
+
+            if (!(data is JsonElement element)) return Array.Empty<string>();
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    if (element.TryGetProperty(A2AVersionCheck.DataKey, out JsonElement named)) return ReadSupportedVersions(named);
+                    return element.TryGetProperty("metadata", out JsonElement metadata) ? ReadSupportedVersions(metadata) : Array.Empty<string>();
+                case JsonValueKind.Array:
+                    return element.EnumerateArray().SelectMany(item => ReadSupportedVersions(item)).ToList();
+                case JsonValueKind.String:
+                    return (element.GetString() ?? String.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                default:
+                    return Array.Empty<string>();
+            }
         }
     }
 }

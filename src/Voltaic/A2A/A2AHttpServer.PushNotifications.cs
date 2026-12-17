@@ -100,12 +100,27 @@ namespace Voltaic.A2A
                 lock (_PushLock)
                 {
                     Task previous = _PushTails.TryGetValue(key, out Task? tail) ? tail : Task.CompletedTask;
-                    _PushTails[key] = previous.ContinueWith(
+                    Task delivery = previous.ContinueWith(
                         _ => DeliverPushNotificationTracedAsync(config, payload, origin, queuedAt),
                         CancellationToken.None,
                         TaskContinuationOptions.None,
                         TaskScheduler.Default).Unwrap();
+                    _PushTails[key] = delivery;
+                    _ = delivery.ContinueWith(
+                        _ => ReleasePushTail(key, delivery),
+                        CancellationToken.None,
+                        TaskContinuationOptions.None,
+                        TaskScheduler.Default);
                 }
+            }
+        }
+
+        // Forgets a webhook's delivery chain once its last delivery is done, unless another was queued meanwhile.
+        private void ReleasePushTail(string key, Task delivery)
+        {
+            lock (_PushLock)
+            {
+                if (_PushTails.TryGetValue(key, out Task? tail) && ReferenceEquals(tail, delivery)) _PushTails.Remove(key);
             }
         }
 

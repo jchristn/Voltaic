@@ -39,7 +39,20 @@ namespace Voltaic.A2A
                 return;
             }
 
-            string body = await ReadBodyAsync(context.Request).ConfigureAwait(false);
+            string body;
+            try
+            {
+                body = await ReadBodyAsync(context.Request).ConfigureAwait(false);
+            }
+            catch (MessageTooLargeException tooLarge)
+            {
+                LogMessage($"Rejected a request body larger than MaxRequestBodySize ({tooLarge.Limit} bytes)");
+                VoltaicInstruments.RejectedMessage(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AJsonRpc, "too_large");
+                context.Response.StatusCode = 413;
+                await SendJsonAsync(context, BuildErrorResponse(new A2AProtocolException(A2AErrorCode.InvalidRequest, "Invalid Request: " + tooLarge.Message), null), token).ConfigureAwait(false);
+                return;
+            }
+
             JsonRpcRequest? request;
             try
             {
@@ -58,7 +71,8 @@ namespace Voltaic.A2A
                 return;
             }
 
-            if (!A2AProtocol.IsValidMethod(request.Method))
+            A2AProtocolException? refused = A2AVersionCheck.Check(RequestedVersion(context.Request), RequireVersionHeader, VoltaicTelemetryNames.TransportA2AJsonRpc);
+            if (refused == null && !A2AProtocol.IsValidMethod(request.Method))
             {
                 VoltaicInstruments.RejectedMessage(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AJsonRpc, "method_not_found");
                 await SendJsonRpcErrorAsync(context, new A2AProtocolException(A2AErrorCode.MethodNotFound, $"Method '{request.Method}' was not found."), request.Id, token).ConfigureAwait(false);
@@ -77,6 +91,7 @@ namespace Voltaic.A2A
 
                 try
                 {
+                    if (refused != null) throw refused;
                     await foreach (StreamResponse item in InvokeStreamingMethodAsync(request.Method, request.Params, token).ConfigureAwait(false))
                     {
                         JsonRpcResponse response = new JsonRpcResponse { Id = request.Id, Result = item };
@@ -99,7 +114,9 @@ namespace Voltaic.A2A
 
             try
             {
+                if (refused != null) throw refused;
                 object? result = await InvokeMethodAsync(request.Method, request.Params, token).ConfigureAwait(false);
+                if (request.Method == A2AProtocol.GetExtendedAgentCard) context.Response.AddHeader("Cache-Control", A2ACardCaching.PrivateCacheControl);
                 JsonRpcResponse response = new JsonRpcResponse { Id = request.Id, Result = result };
                 await SendJsonAsync(context, response, token).ConfigureAwait(false);
             }
@@ -124,15 +141,7 @@ namespace Voltaic.A2A
             if (context.Request.HttpMethod == "POST" && path == "/message:stream")
             {
                 SendMessageRequest request = await ReadJsonAsync<SendMessageRequest>(context.Request).ConfigureAwait(false);
-                context.Response.StatusCode = 200;
-                context.Response.ContentType = "text/event-stream";
-                context.Response.SendChunked = true;
-                await context.Response.OutputStream.WriteAsync(_SsePrelude, 0, _SsePrelude.Length, token).ConfigureAwait(false);
-                await foreach (StreamResponse item in SendStreamingMessageAsync(request, token).ConfigureAwait(false))
-                {
-                    await SendSseJsonAsync(context.Response, item, token).ConfigureAwait(false);
-                }
-                context.Response.Close();
+                await SendRestStreamAsync(context, SendStreamingMessageAsync(request, token), token).ConfigureAwait(false);
                 return true;
             }
 
@@ -155,7 +164,7 @@ namespace Voltaic.A2A
             if (segments.Length >= 2 && segments[0] == "tasks")
             {
                 string taskId = Uri.UnescapeDataString(segments[1]);
-                if (segments.Length == 2 && context.Request.HttpMethod == "GET")
+                if (segments.Length == 2 && context.Request.HttpMethod == "GET" && !segments[1].EndsWith(":subscribe", StringComparison.Ordinal))
                 {
                     GetTaskRequest request = new GetTaskRequest
                     {
@@ -176,15 +185,7 @@ namespace Voltaic.A2A
                 if (segments.Length == 2 && segments[1].EndsWith(":subscribe", StringComparison.Ordinal))
                 {
                     string id = Uri.UnescapeDataString(segments[1].Substring(0, segments[1].Length - ":subscribe".Length));
-                    context.Response.StatusCode = 200;
-                    context.Response.ContentType = "text/event-stream";
-                    context.Response.SendChunked = true;
-                    await context.Response.OutputStream.WriteAsync(_SsePrelude, 0, _SsePrelude.Length, token).ConfigureAwait(false);
-                    await foreach (StreamResponse item in SubscribeToTaskAsync(new SubscribeToTaskRequest { Id = id }, token).ConfigureAwait(false))
-                    {
-                        await SendSseJsonAsync(context.Response, item, token).ConfigureAwait(false);
-                    }
-                    context.Response.Close();
+                    await SendRestStreamAsync(context, SubscribeToTaskAsync(new SubscribeToTaskRequest { Id = id }, token), token).ConfigureAwait(false);
                     return true;
                 }
 

@@ -4,6 +4,26 @@ Behavior changes that may need action when upgrading, newest first. Each table l
 
 v2.1.1, v2.2.1, v2.4.0, and v2.5.0 need no action (see the README's [Specification conformance](README.md#specification-conformance) section).
 
+## Upgrading to v2.6.0
+
+v2.6.0 brings the A2A servers in line with A2A 1.0. Code compiles unchanged, and applications that use only MCP or JSON-RPC are affected only by the last row. These cases may need attention:
+
+| Change | Who is affected | What to do |
+|---|---|---|
+| `SubscribeToTask` and `SendStreamingMessage` streams end after the event with the terminal state | Clients that waited for a timeout; handlers that write events after completing their task | Nothing for most clients. Write the terminal status last; a handler may still clean up after it |
+| Every stream of a task carries all of the task's events | Clients that send two streaming messages to one task at the same time and expected each stream to show only its own events | Use the event contents, or separate tasks |
+| Events for a task that is already terminal are ignored and logged | Handlers that keep writing after a cancel | Stop when the handler's token is canceled |
+| A client that disconnects from a streaming send no longer stops the task's events from being saved, and on gRPC no longer cancels the handler | gRPC agents that relied on a disconnect to stop work | Call `CancelTask` |
+| `returnImmediately` handlers on gRPC run until they finish or the server stops | gRPC agents whose background work was cut off before | Nothing; stopping the server cancels them |
+| A handler that throws during a streaming send leaves the task failed | Code that expected the task to keep its last state | Read the failed state; the sender still gets the error |
+| HTTP+JSON streams that fail before the first event answer with an error status | Clients that expected 200 for every stream | Check the status. `A2AHttpJsonClient` already does |
+| An `A2A-Version` other than 1.0 is refused with `VersionNotSupported` | Clients that send a wrong version, such as `0.3` | Send `1.0`, or no version. Every Voltaic client sends `1.0` |
+| `capabilities.streaming: false` in the Agent Card refuses streaming operations | Servers whose card says false but that stream | Set it to true, or leave it unset |
+| Request bodies over 16 MiB get HTTP 413, or `RESOURCE_EXHAUSTED` on gRPC | Clients that send large files inline | Raise `MaxRequestBodySize`, or send a file URL |
+| The public Agent Card is cacheable for 5 minutes | Hosts that change the card at run time | Set `AgentCardMaxAge`; `TimeSpan.Zero` makes clients check every time |
+| `AgentCardSignature.Header` is written as a JSON object and left out when empty | Code that reads the card JSON directly; Voltaic 2.5.0 and earlier clients, which cannot read a card whose signature has a header object | Read an object. Leave `Header` empty while older Voltaic clients are in use |
+| Calls to unregistered MCP tools have the telemetry outcome `unknown_tool` instead of `protocol_error` | Dashboards and alerts that count `protocol_error` on `voltaic.mcp.tool.duration` | Add `unknown_tool` to the query |
+
 ## Upgrading to v2.5.0
 
 v2.5.0 adds PROXY protocol v2 support to `JsonRpcServer` and `McpTcpServer`, off by default. No change is needed. Servers behind a TCP load balancer that sends PROXY v2 headers can set `ProxyProtocol` with the load balancer's addresses in `TrustedProxies` (see [Behind a TCP load balancer](README.md#behind-a-tcp-load-balancer-proxy-protocol-v2)).

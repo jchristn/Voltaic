@@ -38,6 +38,8 @@ namespace Voltaic.Mcp
 
         public bool IncludeToolExceptionMessages { get; set; }
 
+        public Func<McpUnknownToolCall, CancellationToken, Task<McpToolCallResult?>>? UnknownToolHandler { get; set; }
+
         public Action<string>? ErrorLog { get; set; }
 
         // Raised with "tools", "resources", or "prompts" when a registration changes the list clients see, so the

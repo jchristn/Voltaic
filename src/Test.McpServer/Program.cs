@@ -104,10 +104,12 @@ namespace Test.McpServer
                 return;
             }
 
-            if (args.Length > 0 && args[0] == "--matrix")
+            if (args.Length > 0 && (args[0] == "--matrix" || args[0] == "--matrix-unknown-tools"))
             {
-                // The revision matrix fixture, the same one the in-process servers of the matrix suites serve.
+                // The revision matrix fixture, the same one the in-process servers of the matrix suites serve; the
+                // second form also answers calls of unregistered tools.
                 McpServer matrix = new McpServer();
+                if (args[0] == "--matrix-unknown-tools") matrix.UnknownToolHandler = Test.Shared.McpMatrixFixture.AnswerUnknownToolAsync;
                 Test.Shared.McpMatrixFixture.Configure(matrix.RegisterTool, matrix.RegisterResource, matrix.RegisterPrompt);
                 await matrix.RunAsync().ConfigureAwait(false);
                 return;

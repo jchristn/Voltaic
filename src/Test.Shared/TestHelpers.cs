@@ -10,13 +10,45 @@ namespace Test.Shared
     using Voltaic.Mcp;
     internal static class TestPorts
     {
+        // Both loopback addresses must be free: HttpListener serves localhost on ::1 alone on macOS and Linux, so a port
+        // that is free on 127.0.0.1 may belong to another process there, and a test would talk to that process.
         public static int GetFreePort()
         {
-            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            return port;
+            for (int attempt = 0; attempt < 100; attempt++)
+            {
+                TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                try
+                {
+                    int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                    if (!Socket.OSSupportsIPv6 || IsFree(IPAddress.IPv6Loopback, port)) return port;
+                }
+                finally
+                {
+                    listener.Stop();
+                }
+            }
+
+            throw new InvalidOperationException("No port is free on both loopback addresses.");
+        }
+
+        private static bool IsFree(IPAddress address, int port)
+        {
+            TcpListener listener = new TcpListener(address, port);
+            try
+            {
+                listener.Start();
+                return true;
+            }
+            catch (SocketException ex)
+            {
+                // A machine without an IPv6 loopback address cannot have a conflict on it.
+                return ex.SocketErrorCode == SocketError.AddressNotAvailable;
+            }
+            finally
+            {
+                listener.Stop();
+            }
         }
     }
 

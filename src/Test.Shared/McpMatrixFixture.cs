@@ -88,6 +88,25 @@ namespace Test.Shared
             });
         }
 
+        /// <summary>
+        /// The unknown-tool handler of the <c>Mcp.UnknownTool</c> suite: points calls of the old name <c>portray</c> at
+        /// <c>describe</c>, waits until cancelled for <c>hang</c>, and leaves every other name to the server.
+        /// </summary>
+        /// <param name="call">The call.</param>
+        /// <param name="token">Cancellation token for the call.</param>
+        /// <returns>The answer, or null to keep the server's own error.</returns>
+        public static async Task<McpToolCallResult?> AnswerUnknownToolAsync(McpUnknownToolCall call, CancellationToken token)
+        {
+            ArgumentNullException.ThrowIfNull(call);
+            if (call.Name == "hang") await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            if (call.Name != "portray") return null;
+
+            McpToolCallResult result = McpToolCallResult.FromText($"'portray' is now 'describe' (n={call.Arguments?.GetInt64("n")}, revision {call.ProtocolVersion}).");
+            result.StructuredContent = new Dictionary<string, string> { { "replacement", "describe" } };
+            result.IsError = true;
+            return result;
+        }
+
         private static JsonElement Schema(string json)
         {
             using JsonDocument document = JsonDocument.Parse(json);

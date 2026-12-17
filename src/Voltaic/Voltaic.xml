@@ -59,6 +59,32 @@
             <param name="caller">The authenticated caller, or null.</param>
             <returns>An <see cref="T:System.IDisposable"/> that restores the previously ambient value when disposed.</returns>
         </member>
+        <member name="T:Voltaic.A2A.A2ACardCaching">
+            <summary>
+            HTTP caching of the public Agent Card (A2A v1.0 section 8.6, RFC 9110, RFC 9111).
+            </summary>
+        </member>
+        <member name="F:Voltaic.A2A.A2ACardCaching.PrivateCacheControl">
+            <summary>
+            The extended card depends on the caller, so no cache may keep it.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardCaching.Validate(System.TimeSpan)">
+            <summary>
+            Throws when a maximum age is negative or longer than a year.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardCaching.ETag(System.Byte[])">
+            <summary>
+            The strong entity tag of a body: a hash of exactly the bytes sent.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardCaching.Matches(System.String,System.String)">
+            <summary>
+            Whether an <c>If-None-Match</c> value (a list of tags, or <c>*</c>) names the tag. Uses the weak comparison
+            RFC 9110 requires here.
+            </summary>
+        </member>
         <member name="T:Voltaic.A2A.A2ACardResolver">
             <summary>
             Resolves A2A Agent Cards from the well-known discovery endpoint (<see cref="F:Voltaic.A2A.A2AProtocol.AgentCardPath"/>).
@@ -778,6 +804,31 @@
             </summary>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is outside 1 to 10.</exception>
         </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.RequireVersionHeader">
+            <summary>
+            Gets or sets whether a call must say which A2A protocol version it uses, in the <c>a2a-version</c> metadata key.
+            See <see cref="P:Voltaic.A2A.A2AHttpServer.RequireVersionHeader"/>. Default is false, which serves a call without one as
+            <c>1.0</c>. A refused call ends with <c>FAILED_PRECONDITION</c>, and <c>grpc-status-details-bin</c> names the
+            supported versions.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.MaxRequestBodySize">
+            <summary>
+            Gets or sets the maximum size in bytes of one request body, including the 5-byte gRPC frame header. A larger one
+            ends with <c>RESOURCE_EXHAUSTED</c>. The web server underneath reads a request fully before Voltaic sees it, so
+            <see cref="M:Voltaic.A2A.A2AGrpcServer.StartAsync(System.Threading.CancellationToken)"/> also gives it a limit of twice this size as a bound on memory; a body over that closes
+            the whole connection, including other calls on it. Set it before <see cref="M:Voltaic.A2A.A2AGrpcServer.StartAsync(System.Threading.CancellationToken)"/>. Default is 16 MiB
+            (16777216 bytes). Minimum is 4096 bytes.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 4096.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.AgentCardMaxAge">
+            <summary>
+            Gets or sets how long a client may reuse the public Agent Card before it asks again. See
+            <see cref="P:Voltaic.A2A.A2AHttpServer.AgentCardMaxAge"/>. Default is 5 minutes. Minimum is zero, maximum is 365 days.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
+        </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.EnableAgentCardEndpoints">
             <summary>
             Gets or sets whether the JSON Agent Card endpoints (<c>GET</c> <see cref="F:Voltaic.A2A.A2AProtocol.AgentCardPath"/> and
@@ -941,6 +992,17 @@
             never reach the caller. The full exception is logged.
             </summary>
         </member>
+        <member name="M:Voltaic.A2A.A2AGrpcWire.EncodeStatusDetails(System.Exception,System.String)">
+            <summary>
+            The <c>grpc-status-details-bin</c> value of an error, or null. Only a refused version has one: its status is
+            shared with other errors, and the client needs the supported versions.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AGrpcWire.DecodeVersionError(System.String,System.String)">
+            <summary>
+            Reads a refused version from <c>grpc-status-details-bin</c>. Returns null for any other or unreadable value.
+            </summary>
+        </member>
         <member name="T:Voltaic.A2A.A2AHttpServer">
             <summary>
             Hosts an A2A v1.0 agent over HTTP: the public Agent Card at <see cref="F:Voltaic.A2A.A2AProtocol.AgentCardPath"/>, the
@@ -1051,6 +1113,34 @@
             </summary>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is outside 1 to 10.</exception>
         </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.RequireVersionHeader">
+            <summary>
+            Gets or sets whether a request must say which A2A protocol version it uses, in the
+            <see cref="F:Voltaic.A2A.A2AProtocol.VersionHeader"/> header or a query parameter of the same name. When false (the default), a
+            request without one is served as <c>1.0</c>. When true, it is refused with
+            <see cref="F:Voltaic.A2A.A2AErrorCode.VersionNotSupported"/>, which is what the specification asks for (a missing version
+            means 0.3). A version that is present but not in <see cref="P:Voltaic.A2A.A2AProtocol.SupportedVersions"/> is refused either
+            way. The public Agent Card never needs a version.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.MaxRequestBodySize">
+            <summary>
+            Gets or sets the maximum size in bytes of one request body. A larger body gets HTTP 413 with the binding's usual
+            error body; a body that declares a larger <c>Content-Length</c> is refused before it is read. Files sent inline
+            count after base64 encoding. Default is 16 MiB (16777216 bytes). Minimum is 4096 bytes.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 4096.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.AgentCardMaxAge">
+            <summary>
+            Gets or sets how long a client may reuse the public Agent Card before it asks again, sent as
+            <c>Cache-Control: public, max-age</c>. The card always has an <c>ETag</c>, so asking again costs little when
+            nothing changed (HTTP 304). Lower this before changing <see cref="P:Voltaic.A2A.A2AHttpServer.AgentCard"/> at run time;
+            <see cref="F:System.TimeSpan.Zero"/> sends <c>no-cache</c>, which makes clients ask every time. The extended card is never
+            cached. Default is 5 minutes. Minimum is zero, maximum is 365 days.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
+        </member>
         <member name="E:Voltaic.A2A.A2AHttpServer.Log">
             <summary>
             Occurs when the server logs a diagnostic message, such as a rejected request or a background handler error.
@@ -1101,6 +1191,12 @@
             Stops the server and releases the listener. Safe to call more than once.
             </summary>
         </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.HostToken">
+            <summary>
+            Gets or sets the lifetime of a server that hosts this one without starting it (the gRPC server); null when there
+            is none.
+            </summary>
+        </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)">
             <summary>
             Handles <c>SendMessage</c>: resolves or creates the task, runs the agent handler, applies its events to
@@ -1118,16 +1214,6 @@
             the handler runs, so every event of the task is delivered to that webhook.
             </remarks>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the request or message is missing or the push notification URL is not allowed, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the message references an unknown task, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal, <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when a push notification configuration is supplied but the Agent Card does not advertise push notifications, <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> when no handler is registered, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidAgentResponse"/> when the handler produces no events.</exception>
-        </member>
-        <member name="M:Voltaic.A2A.A2AHttpServer.SendStreamingMessageAsync(Voltaic.A2A.SendMessageRequest,System.Threading.CancellationToken)">
-            <summary>
-            Handles <c>SendStreamingMessage</c>: runs the agent handler and yields each event as it is applied to
-            the task store.
-            </summary>
-            <param name="request">The request. Must contain a message.</param>
-            <param name="token">Cancellation token for the stream.</param>
-            <returns>The agent's events, in order.</returns>
-            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/>, or <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> under the same conditions as <see cref="M:Voltaic.A2A.A2AHttpServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)"/>.</exception>
         </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.GetTaskAsync(Voltaic.A2A.GetTaskRequest,System.Threading.CancellationToken)">
             <summary>
@@ -1156,16 +1242,6 @@
             <param name="token">Cancellation token for the request.</param>
             <returns>The task after cancellation.</returns>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotCancelable"/> when the task is terminal, or <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> when no handler is registered.</exception>
-        </member>
-        <member name="M:Voltaic.A2A.A2AHttpServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)">
-            <summary>
-            Handles <c>SubscribeToTask</c>: yields the current task, then every later event for it until the caller
-            stops enumerating or <paramref name="token"/> is canceled.
-            </summary>
-            <param name="request">The request.</param>
-            <param name="token">Cancellation token for the stream.</param>
-            <returns>The current task followed by its later events.</returns>
-            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID, or <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal.</exception>
         </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.CreateTaskPushNotificationConfigAsync(Voltaic.A2A.CreateTaskPushNotificationConfigRequest,System.Threading.CancellationToken)">
             <summary>
@@ -1207,6 +1283,37 @@
             <returns>A completed task.</returns>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when push notifications are not advertised, <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the task ID is missing, or <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID.</exception>
         </member>
+        <member name="M:Voltaic.A2A.A2AHttpServer.SendStreamingMessageAsync(Voltaic.A2A.SendMessageRequest,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>SendStreamingMessage</c>: runs the agent handler and yields each event of the task as it is applied
+            to the task store. The stream ends after the event that carries a terminal state, even when another caller
+            caused it (for example by canceling the task) or the handler is still running, and otherwise when the handler
+            returns. Interrupted states (input required, authentication required) do not end it.
+            </summary>
+            <remarks>
+            On a running server the task outlives the request: when the caller stops reading or disconnects, the handler keeps
+            running and its events are still saved, so the caller can return with <see cref="M:Voltaic.A2A.A2AHttpServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)"/> or
+            <see cref="M:Voltaic.A2A.A2AHttpServer.GetTaskAsync(Voltaic.A2A.GetTaskRequest,System.Threading.CancellationToken)"/>. Called in-process on a server that is not running, canceling
+            <paramref name="token"/> cancels the handler. When the handler throws, the error ends the stream and the task is
+            saved as failed.
+            </remarks>
+            <param name="request">The request. Must contain a message.</param>
+            <param name="token">Cancellation token for the stream.</param>
+            <returns>The task's events, in order.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/>, or <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> under the same conditions as <see cref="M:Voltaic.A2A.A2AHttpServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)"/>, and with <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the Agent Card declares <c>capabilities.streaming</c> false.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AHttpServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>SubscribeToTask</c>: yields the current task, then every later event for it. The subscription ends
+            after the event that carries a terminal state (completed, failed, canceled, or rejected), when the caller stops
+            enumerating, or when <paramref name="token"/> is canceled. No event is missed or repeated between the current
+            task and the later events, and every subscriber of a task sees the same events in the same order.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="token">Cancellation token for the stream.</param>
+            <returns>The current task followed by its later events.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID, or <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal or the Agent Card declares <c>capabilities.streaming</c> false.</exception>
+        </member>
         <member name="T:Voltaic.A2A.A2AJson">
             <summary>
             JSON configuration used by Voltaic's A2A implementation.
@@ -1229,6 +1336,13 @@
         <member name="F:Voltaic.A2A.A2AProtocol.ProtocolVersion">
             <summary>
             A2A protocol version targeted by Voltaic.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AProtocol.SupportedVersions">
+            <summary>
+            Gets the A2A protocol versions the servers accept, as <c>Major.Minor</c>. A request for any other version is
+            refused with <see cref="F:Voltaic.A2A.A2AErrorCode.VersionNotSupported"/>. A patch number in a request is ignored, so
+            <c>1.0.3</c> is served as <c>1.0</c>.
             </summary>
         </member>
         <member name="F:Voltaic.A2A.A2AProtocol.VersionHeader">
@@ -1428,6 +1542,13 @@
             Gets optional structured error data, sent as JSON-RPC <c>error.data</c>. Null when there is none.
             </summary>
         </member>
+        <member name="P:Voltaic.A2A.A2AProtocolException.SupportedVersions">
+            <summary>
+            Gets the A2A protocol versions the server supports, when <see cref="P:Voltaic.A2A.A2AProtocolException.ErrorCode"/> is
+            <see cref="F:Voltaic.A2A.A2AErrorCode.VersionNotSupported"/> and the server named them. Read from <see cref="P:Voltaic.A2A.A2AProtocolException.ErrorData"/> on
+            every binding. Empty otherwise; never null.
+            </summary>
+        </member>
         <member name="M:Voltaic.A2A.A2AProtocolException.#ctor(Voltaic.A2A.A2AErrorCode,System.String,System.Object)">
             <summary>
             Initializes a new instance of the <see cref="T:Voltaic.A2A.A2AProtocolException"/> class.
@@ -1547,9 +1668,20 @@
             invalid-agent-response errors, 400 otherwise.
             </summary>
         </member>
-        <member name="M:Voltaic.A2A.A2ARestErrors.Body(Voltaic.A2A.A2AErrorCode,System.String)">
+        <member name="M:Voltaic.A2A.A2ARestErrors.Body(Voltaic.A2A.A2AErrorCode,System.String,System.Collections.Generic.Dictionary{System.String,System.String})">
             <summary>
             Builds the <c>google.rpc.Status</c> body. A2A-specific errors carry an <c>ErrorInfo</c> detail with the reason.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ARestErrors.TooLargeBody(System.String)">
+            <summary>
+            Builds the <c>google.rpc.Status</c> body for a request body over the size limit (HTTP 413).
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ARestErrors.Metadata(Voltaic.A2A.A2AProtocolException)">
+            <summary>
+            The <c>ErrorInfo</c> metadata of an error: the supported versions of a refused version, as one comma-separated
+            string because metadata values are strings. Empty for other errors.
             </summary>
         </member>
         <member name="M:Voltaic.A2A.A2ARestErrors.Parse(System.String,System.Int32)">
@@ -1557,6 +1689,44 @@
             Parses an HTTP+JSON error body into an <see cref="T:Voltaic.A2A.A2AProtocolException"/>. Reads the <c>google.rpc.Status</c>
             shape (preferring the <c>ErrorInfo</c> reason) and the JSON-RPC-style body older Voltaic servers sent.
             Returns null when the body is neither.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2AStreamFailedException">
+            <summary>
+            Wraps an error that ended an HTTP+JSON stream after its headers were sent, when the only way left to report it is to
+            close the connection.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ATaskGate">
+            <summary>
+            The turn one caller holds on a task; disposing it lets the next waiting caller in. See <see cref="T:Voltaic.A2A.A2ATaskGates"/>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ATaskGate.Users">
+            <summary>
+            How many callers hold or wait for the gate. Guarded by the owner's lock.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ATaskGate.Dispose">
+            <summary>
+            Ends the turn. Call exactly once per acquired turn.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ATaskGates">
+            <summary>
+            One asynchronous gate per task, so that reading, changing, saving, and announcing a task happen as one step and
+            every subscriber sees events in the order they were saved. A gate exists only while a caller holds or waits for it.
+            Never hold one while agent code runs: agent code may call back into the server for the same task. Thread-safe.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ATaskGates.Count">
+            <summary>
+            Gets how many tasks currently have a gate.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ATaskGates.AcquireAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Waits for the task's turn. Dispose the result to end it.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.A2ATaskUpdater">
@@ -1663,6 +1833,22 @@
             <summary>
             Returns the A2A method of a gRPC path (<c>/lf.a2a.v1.A2AService/SendMessage</c> is <c>SendMessage</c>), or
             <c>_OTHER</c>.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2AVersionCheck">
+            <summary>
+            Decides whether a request's A2A protocol version is served (A2A v1.0 section 3.6).
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AVersionCheck.Check(System.String,System.Boolean,System.String)">
+            <summary>
+            Returns null when the version is served, or the error to send. An empty value counts as missing; a missing
+            version is served as 1.0 unless <paramref name="required"/>. Only <c>Major.Minor</c> is compared.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AVersionCheck.Error(System.String,System.Collections.Generic.IEnumerable{System.String})">
+            <summary>
+            Builds the error, with the supported versions in its data.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.A2AWebhookAddressPolicy">
@@ -1802,7 +1988,9 @@
         </member>
         <member name="P:Voltaic.A2A.AgentCardSignature.Header">
             <summary>
-            Gets or sets the unprotected JWS header. Default is an empty string.
+            Gets or sets the unprotected JWS header as JSON text, for example <c>{"kid":"key-1"}</c>. It is a JSON object in
+            the card: reading a card stores the object's text here, and writing one parses this text. Empty text, and
+            text that is not a JSON object, is left out of the card. Default is an empty string.
             </summary>
         </member>
         <member name="P:Voltaic.A2A.AgentCardSignature.Protected">
@@ -1813,6 +2001,12 @@
         <member name="P:Voltaic.A2A.AgentCardSignature.Signature">
             <summary>
             Gets or sets the base64url-encoded signature. Default is an empty string.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.AgentCardSignatureJsonConverter">
+            <summary>
+            Writes <see cref="P:Voltaic.A2A.AgentCardSignature.Header"/> as the JSON object the A2A specification defines, and reads that
+            shape and the string Voltaic 2.5.0 and earlier wrote.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.AgentExtension">
@@ -3788,6 +3982,30 @@
         </member>
         <member name="F:Voltaic.A2A.Grpc.ListTaskPushNotificationConfigsResponse.NextPageTokenFieldNumber">
             <summary>Field number for the "next_page_token" field.</summary>
+        </member>
+        <member name="T:Voltaic.A2A.Grpc.StatusReflection">
+            <summary>Holder for reflection information generated from A2A/Protos/status.proto</summary>
+        </member>
+        <member name="P:Voltaic.A2A.Grpc.StatusReflection.Descriptor">
+            <summary>File descriptor for A2A/Protos/status.proto</summary>
+        </member>
+        <member name="F:Voltaic.A2A.Grpc.RpcStatus.CodeFieldNumber">
+            <summary>Field number for the "code" field.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.Grpc.RpcStatus.MessageFieldNumber">
+            <summary>Field number for the "message" field.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.Grpc.RpcStatus.DetailsFieldNumber">
+            <summary>Field number for the "details" field.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.Grpc.RpcErrorInfo.ReasonFieldNumber">
+            <summary>Field number for the "reason" field.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.Grpc.RpcErrorInfo.DomainFieldNumber">
+            <summary>Field number for the "domain" field.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.Grpc.RpcErrorInfo.MetadataFieldNumber">
+            <summary>Field number for the "metadata" field.</summary>
         </member>
         <member name="T:Voltaic.Core.AuthenticationResult">
             <summary>
@@ -9415,6 +9633,19 @@
             written to the <c>Log</c> event. <see cref="T:Voltaic.Mcp.McpProtocolException"/> is sent as a JSON-RPC error instead.
             </summary>
         </member>
+        <member name="P:Voltaic.Mcp.McpHttpServer.UnknownToolHandler">
+            <summary>
+            Gets or sets a function that answers a <c>tools/call</c> for a name that is not registered, for example to
+            point the model at the new name of a renamed tool. MCP clients cache tool lists and models repeat names from
+            earlier in a conversation, so such calls arrive whenever the tool list changes. When null (the default), or
+            when the function returns null, the client gets the JSON-RPC error <c>-32602</c> (tool not found). A returned
+            result is sent as a registered tool's result would be; set <see cref="P:Voltaic.Mcp.McpToolCallResult.IsError"/> when the
+            call did not do what the model asked. Exceptions, cancellation, <see cref="P:Voltaic.Mcp.McpToolCallContext.Current"/>, and
+            <see cref="P:Voltaic.Mcp.McpHttpServer.RateLimits"/> also apply as they do to a registered tool. Registered tools never reach the function,
+            and <c>tools/list</c> does not change. Called concurrently, so it must be thread-safe; changing the property
+            affects later calls only.
+            </summary>
+        </member>
         <member name="P:Voltaic.Mcp.McpHttpServer.MaximumHandshakeProtocolVersion">
             <summary>
             Gets or sets the newest protocol revision the server agrees to during an <c>initialize</c>
@@ -11893,6 +12124,19 @@
             written to the <c>Log</c> event. <see cref="T:Voltaic.Mcp.McpProtocolException"/> is sent as a JSON-RPC error instead.
             </summary>
         </member>
+        <member name="P:Voltaic.Mcp.McpServer.UnknownToolHandler">
+            <summary>
+            Gets or sets a function that answers a <c>tools/call</c> for a name that is not registered, for example to
+            point the model at the new name of a renamed tool. MCP clients cache tool lists and models repeat names from
+            earlier in a conversation, so such calls arrive whenever the tool list changes. When null (the default), or
+            when the function returns null, the client gets the JSON-RPC error <c>-32602</c> (tool not found). A returned
+            result is sent as a registered tool's result would be; set <see cref="P:Voltaic.Mcp.McpToolCallResult.IsError"/> when the
+            call did not do what the model asked. Exceptions, cancellation, <see cref="P:Voltaic.Mcp.McpToolCallContext.Current"/>, and
+            <see cref="P:Voltaic.Mcp.McpServer.RateLimits"/> also apply as they do to a registered tool. Registered tools never reach the function,
+            and <c>tools/list</c> does not change. Called concurrently, so it must be thread-safe; changing the property
+            affects later calls only.
+            </summary>
+        </member>
         <member name="P:Voltaic.Mcp.McpServer.MaximumHandshakeProtocolVersion">
             <summary>
             Gets or sets the newest protocol revision the server agrees to during an <c>initialize</c>
@@ -12798,6 +13042,19 @@
             written to the <c>Log</c> event. <see cref="T:Voltaic.Mcp.McpProtocolException"/> is sent as a JSON-RPC error instead.
             </summary>
         </member>
+        <member name="P:Voltaic.Mcp.McpTcpServer.UnknownToolHandler">
+            <summary>
+            Gets or sets a function that answers a <c>tools/call</c> for a name that is not registered, for example to
+            point the model at the new name of a renamed tool. MCP clients cache tool lists and models repeat names from
+            earlier in a conversation, so such calls arrive whenever the tool list changes. When null (the default), or
+            when the function returns null, the client gets the JSON-RPC error <c>-32602</c> (tool not found). A returned
+            result is sent as a registered tool's result would be; set <see cref="P:Voltaic.Mcp.McpToolCallResult.IsError"/> when the
+            call did not do what the model asked. Exceptions, cancellation, <see cref="P:Voltaic.Mcp.McpToolCallContext.Current"/>, and
+            <see cref="P:Voltaic.Mcp.McpTcpServer.RateLimits"/> also apply as they do to a registered tool. Registered tools never reach the function,
+            and <c>tools/list</c> does not change. Called concurrently, so it must be thread-safe; changing the property
+            affects later calls only.
+            </summary>
+        </member>
         <member name="P:Voltaic.Mcp.McpTcpServer.MaximumHandshakeProtocolVersion">
             <summary>
             Gets or sets the newest protocol revision the server agrees to during an <c>initialize</c>
@@ -13442,6 +13699,43 @@
             </summary>
             <param name="structuredContent">Structured content, or null for JSON null.</param>
             <returns>Tool call result.</returns>
+        </member>
+        <member name="T:Voltaic.Mcp.McpUnknownToolCall">
+            <summary>
+            A <c>tools/call</c> for a name that is not registered, passed to a server's <c>UnknownToolHandler</c>.
+            Instances are immutable and therefore thread-safe.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Mcp.McpUnknownToolCall.Name">
+            <summary>
+            Gets the tool name exactly as the client sent it. Never null, empty, or whitespace. Untrusted input: it may
+            be any length and contain any characters.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Mcp.McpUnknownToolCall.Arguments">
+            <summary>
+            Gets the arguments of the call, or null when the client sent none. Always a JSON object when present. They
+            were not checked against any schema.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Mcp.McpUnknownToolCall.ProtocolVersion">
+            <summary>
+            Gets the MCP protocol revision of the call (for example <c>2025-11-25</c>), or null when none was negotiated.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Mcp.McpUnknownToolCall.Caller">
+            <summary>
+            Gets the authenticated caller, the same value a tool handler reads from <see cref="P:Voltaic.Core.RpcCallContext.Current"/>.
+            Null when the transport has no authentication handler.
+            </summary>
+        </member>
+        <member name="M:Voltaic.Mcp.McpUnknownToolCall.#ctor(System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.Mcp.McpUnknownToolCall"/> class. Servers create instances; create one
+            yourself to test a handler.
+            </summary>
+            <param name="name">The tool name the client sent. Must not be null or empty.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="name"/> is null or empty.</exception>
         </member>
         <member name="T:Voltaic.Mcp.McpUriTemplate">
             <summary>
@@ -14132,6 +14426,19 @@
             require tool outputs to be sanitized; when true, the text is "Tool '&lt;name&gt;' failed: &lt;message&gt;". The
             message of a <see cref="T:Voltaic.Mcp.McpToolException"/> is always shown, and the exception type and message are always
             written to the <c>Log</c> event. <see cref="T:Voltaic.Mcp.McpProtocolException"/> is sent as a JSON-RPC error instead.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Mcp.McpWebsocketsServer.UnknownToolHandler">
+            <summary>
+            Gets or sets a function that answers a <c>tools/call</c> for a name that is not registered, for example to
+            point the model at the new name of a renamed tool. MCP clients cache tool lists and models repeat names from
+            earlier in a conversation, so such calls arrive whenever the tool list changes. When null (the default), or
+            when the function returns null, the client gets the JSON-RPC error <c>-32602</c> (tool not found). A returned
+            result is sent as a registered tool's result would be; set <see cref="P:Voltaic.Mcp.McpToolCallResult.IsError"/> when the
+            call did not do what the model asked. Exceptions, cancellation, <see cref="P:Voltaic.Mcp.McpToolCallContext.Current"/>, and
+            <see cref="P:Voltaic.Mcp.McpWebsocketsServer.RateLimits"/> also apply as they do to a registered tool. Registered tools never reach the function,
+            and <c>tools/list</c> does not change. Called concurrently, so it must be thread-safe; changing the property
+            affects later calls only.
             </summary>
         </member>
         <member name="P:Voltaic.Mcp.McpWebsocketsServer.MaximumHandshakeProtocolVersion">

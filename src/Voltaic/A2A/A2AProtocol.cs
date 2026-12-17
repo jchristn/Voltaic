@@ -1,5 +1,8 @@
 namespace Voltaic.A2A
 {
+    using System;
+    using System.Collections.Generic;
+
     /// <summary>
     /// A2A protocol constants used by Voltaic: the targeted protocol version, HTTP header and discovery paths,
     /// and the A2A v1.0 JSON-RPC method names. All members are static and thread-safe.
@@ -10,6 +13,13 @@ namespace Voltaic.A2A
         /// A2A protocol version targeted by Voltaic.
         /// </summary>
         public const string ProtocolVersion = "1.0";
+
+        /// <summary>
+        /// Gets the A2A protocol versions the servers accept, as <c>Major.Minor</c>. A request for any other version is
+        /// refused with <see cref="A2AErrorCode.VersionNotSupported"/>. A patch number in a request is ignored, so
+        /// <c>1.0.3</c> is served as <c>1.0</c>.
+        /// </summary>
+        public static IReadOnlyList<string> SupportedVersions { get; } = Array.AsReadOnly(new[] { ProtocolVersion });
 
         /// <summary>
         /// A2A HTTP version header.

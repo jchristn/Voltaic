@@ -24,7 +24,7 @@ namespace Voltaic.A2A
             return VoltaicJsonSerializer.Deserialize<T>(json, A2AJson.DefaultOptions) ?? new T();
         }
 
-        private static async Task<T> ReadJsonAsync<T>(HttpListenerRequest request) where T : new()
+        private async Task<T> ReadJsonAsync<T>(HttpListenerRequest request) where T : new()
         {
             string body = await ReadBodyAsync(request).ConfigureAwait(false);
             if (String.IsNullOrWhiteSpace(body))
@@ -35,7 +35,7 @@ namespace Voltaic.A2A
             return VoltaicJsonSerializer.Deserialize<T>(body, A2AJson.DefaultOptions) ?? new T();
         }
 
-        private static async Task<CreateTaskPushNotificationConfigRequest> ReadPushNotificationConfigRequestAsync(HttpListenerRequest request)
+        private async Task<CreateTaskPushNotificationConfigRequest> ReadPushNotificationConfigRequestAsync(HttpListenerRequest request)
         {
             string body = await ReadBodyAsync(request).ConfigureAwait(false);
             if (String.IsNullOrWhiteSpace(body))
@@ -58,20 +58,72 @@ namespace Voltaic.A2A
             };
         }
 
-        private static async Task<string> ReadBodyAsync(HttpListenerRequest request)
+        private async Task<string> ReadBodyAsync(HttpListenerRequest request)
         {
-            using StreamReader reader = new StreamReader(request.InputStream, request.ContentEncoding ?? Encoding.UTF8);
+            int limit = _MaxRequestBodySize;
+            if (request.ContentLength64 > limit) throw new MessageTooLargeException(limit);
+            using MemoryStream body = new MemoryStream();
+            byte[] chunk = new byte[16384];
+            while (true)
+            {
+                int read = await request.InputStream.ReadAsync(chunk, 0, chunk.Length).ConfigureAwait(false);
+                if (read == 0) break;
+                if (body.Length + read > limit) throw new MessageTooLargeException(limit);
+                body.Write(chunk, 0, read);
+            }
+
+            using StreamReader reader = new StreamReader(new MemoryStream(body.GetBuffer(), 0, (int)body.Length), request.ContentEncoding ?? Encoding.UTF8);
             return await reader.ReadToEndAsync().ConfigureAwait(false);
+        }
+
+        // The version a request asks for: the header, or else the query parameter of the same name. An empty header counts
+        // as missing.
+        private static string? RequestedVersion(HttpListenerRequest request)
+        {
+            string? header = request.Headers[A2AProtocol.VersionHeader];
+            return String.IsNullOrWhiteSpace(header) ? request.QueryString[A2AProtocol.VersionHeader] : header;
+        }
+
+        private async Task SendAgentCardAsync(HttpListenerContext context, CancellationToken token)
+        {
+            byte[] body = Encoding.UTF8.GetBytes(VoltaicJsonSerializer.Serialize(AgentCard, A2AJson.DefaultOptions));
+            string etag = A2ACardCaching.ETag(body);
+            context.Response.AddHeader("ETag", etag);
+            context.Response.AddHeader("Cache-Control", A2ACardCaching.CacheControl(_AgentCardMaxAge));
+
+            // With CORS on, the headers depend on the Origin, so a cache may not reuse a response that had none for a
+            // browser that sends one. ApplyCorsHeaders says so only when there is an Origin.
+            if (EnableCors && String.IsNullOrEmpty(context.Response.Headers["Vary"])) context.Response.AddHeader("Vary", "Origin");
+
+            if (A2ACardCaching.Matches(context.Request.Headers["If-None-Match"], etag))
+            {
+                context.Response.StatusCode = 304;
+                context.Response.Close();
+                return;
+            }
+
+            context.Response.ContentType = "application/json";
+            context.Response.ContentLength64 = body.Length;
+            await context.Response.OutputStream.WriteAsync(body, 0, body.Length, token).ConfigureAwait(false);
+            context.Response.Close();
         }
 
         // Writes an error for the HTTP+JSON (REST) binding, with the HTTP status the A2A specification maps the error to (404 for task not found, 500 for internal and invalid-agent-response errors, 400 otherwise).
         private async Task SendJsonErrorAsync(HttpListenerContext context, Exception ex, object? id, CancellationToken token)
         {
+            if (ex is MessageTooLargeException)
+            {
+                VoltaicInstruments.RejectedMessage(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AHttpJson, "too_large");
+                context.Response.StatusCode = 413;
+                await SendJsonAsync(context, A2ARestErrors.TooLargeBody(ex.Message), token).ConfigureAwait(false);
+                return;
+            }
+
             // HTTP+JSON errors use the google.rpc.Status shape with an ErrorInfo reason (A2A v1.0 section 11.6).
             JsonRpcError error = BuildErrorResponse(ex, id).Error!;
             A2AErrorCode code = Enum.IsDefined(typeof(A2AErrorCode), error.Code) ? (A2AErrorCode)error.Code : A2AErrorCode.InternalError;
             context.Response.StatusCode = A2ARestErrors.HttpStatus(code);
-            await SendJsonAsync(context, A2ARestErrors.Body(code, error.Message), token).ConfigureAwait(false);
+            await SendJsonAsync(context, A2ARestErrors.Body(code, error.Message, A2ARestErrors.Metadata(ex as A2AProtocolException)), token).ConfigureAwait(false);
         }
 
         // Writes an error for the JSON-RPC binding. JSON-RPC carries the error in the response body, so the HTTP status is 200, as JSON-RPC-over-HTTP clients expect.

@@ -10,7 +10,7 @@
 
 Voltaic gives .NET applications a small, direct way to expose and consume structured agent protocols. Use it when you need JSON-RPC 2.0, MCP tools/resources/prompts, or A2A agents without adopting a larger application framework.
 
-Voltaic v2.5.0 recognizes five MCP protocol revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, and the stateless `2026-07-28`) and targets A2A protocol version `1.0`. The public API and source tree are split into `Voltaic.Core`, `Voltaic.Mcp`, and `Voltaic.A2A`.
+Voltaic v2.6.0 recognizes five MCP protocol revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, and the stateless `2026-07-28`) and targets A2A protocol version `1.0`. The public API and source tree are split into `Voltaic.Core`, `Voltaic.Mcp`, and `Voltaic.A2A`.
 
 An `initialize` handshake negotiates at most the newest handshake-era revision, `2025-11-25` (configurable with `MaximumHandshakeProtocolVersion`), because the stateless `2026-07-28` revision defines no `initialize` and no sessions. Clients reach `2026-07-28` through the stateless request path instead: `server/discover` followed by per-request `MCP-Protocol-Version`, `Mcp-Method`, and `_meta` signals. That is how current clients such as Claude Code 2.1.x connect, and Voltaic's stateless responses carry the `resultType`, `ttlMs`, and `cacheScope` fields the revision requires. Version selection is driven by the `McpProtocol` registry and `McpVersionResolver`, and it behaves identically with or without an `AuthenticationHandler`. See [Protocol version negotiation](#protocol-version-negotiation).
 
@@ -117,6 +117,23 @@ server.RegisterTool("execute_sql", "Runs SQL in a region", JsonDocument.Parse(""
 ```
 
 `RegisterTool` rejects annotations the specification forbids: on anything other than a `string`, `integer`, or `boolean` property (a nullable form such as `["string", "null"]` is allowed); on a property not reachable from the root through `properties` alone (inside `items`, `oneOf`, `$defs`, and so on); duplicated case-insensitively; empty or not an HTTP token; or on an integer whose bounds exceed the JavaScript safe range. On a stateless `tools/call`, `McpHttpServer` requires the header whenever the argument has a value, decodes `=?base64?...?=` values, compares integers numerically, and answers a missing, extra, malformed, or different header, or an integer outside the JavaScript safe range, with HTTP 400 and `-32020` (HeaderMismatch) before the tool runs. An argument of the wrong type is left to input validation (an `isError` result). A malformed `Mcp-Name` value is also rejected with `-32020`. Handshake-era requests and non-HTTP transports ignore the annotation. `McpHttpClient` sends the headers automatically (see [MCP Client (Streamable HTTP)](#mcp-client-streamable-http)).
+
+### Answering calls to tools you no longer have
+
+MCP clients cache tool lists, and models repeat tool names from earlier in a conversation. By default a call to a name that is not registered gets `-32602 Tool 'x' was not found.`, which gives the model nothing to act on. Set `UnknownToolHandler` on any of the four MCP servers to answer it yourself, for example after renaming a tool:
+
+```csharp
+server.UnknownToolHandler = (call, token) =>
+{
+    if (call.Name != "search") return Task.FromResult<McpToolCallResult?>(null); // keep the standard error
+
+    McpToolCallResult result = McpToolCallResult.FromText("'search' is now 'search_v2'. Call it with the same arguments.");
+    result.IsError = true;
+    return Task.FromResult<McpToolCallResult?>(result);
+};
+```
+
+`McpUnknownToolCall` carries the `Name`, the `Arguments` (not validated, since there is no schema), the session's `ProtocolVersion`, and the authenticated `Caller`. The handler behaves like a tool: it counts against `RateLimits.ToolCallsPerSecond`, its exceptions are reported the same way, and `McpToolCallContext.Current` is available for progress and log messages. It cannot request input from the user. Registered tools always win, and `tools/list` does not change.
 
 ### Protocol version negotiation
 
@@ -236,7 +253,7 @@ A2A support lives in the `Voltaic.A2A` namespace. It follows the A2A v1.0 JSON w
 - Version header sent by Voltaic clients: `A2A-Version: 1.0`.
 - JSON-RPC endpoint: configurable, default `/a2a`.
 - JSON-RPC methods: `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`, push notification config CRUD (`CreateTaskPushNotificationConfig`, `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, `DeleteTaskPushNotificationConfig`; the older singular `ListTaskPushNotificationConfig` is also accepted), and `GetExtendedAgentCard`.
-- HTTP+JSON routes: `POST /message:send`, `POST /message:stream`, `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `POST /tasks/{id}:subscribe`, `/tasks/{id}/pushNotificationConfigs`, and `GET /extendedAgentCard`.
+- HTTP+JSON routes: `POST /message:send`, `POST /message:stream`, `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `GET` or `POST /tasks/{id}:subscribe`, `/tasks/{id}/pushNotificationConfigs`, and `GET /extendedAgentCard`.
 - gRPC service: `lf.a2a.v1.A2AService` over HTTP/2, with unary and server-streaming RPCs matching the A2A v1 service shape.
 - Streaming methods use SSE with `data:` events. JSON-RPC streaming sends JSON-RPC response envelopes; HTTP+JSON streaming sends direct `StreamResponse` payloads.
 
@@ -253,6 +270,35 @@ JSON-RPC errors are returned with HTTP 200 and the JSON-RPC error body, the JSON
 ```
 
 `A2AHttpJsonClient` maps the `ErrorInfo` reason back to the `A2AErrorCode`, and still reads the JSON-RPC-style error body that Voltaic 2.1.2 and earlier servers sent.
+
+### Task streams
+
+`SendStreamingMessage` and `SubscribeToTask` streams end right after the event that carries a terminal state (completed, failed, canceled, or rejected). A task that is waiting for input or authentication keeps its streams open. Every stream of a task gets the same events in the same order, and a subscription starts with the current task, with no event lost or repeated between that snapshot and the events after it. Once a task is terminal it does not change: later events from its handler are ignored and logged.
+
+The task outlives the request that started it. If a streaming client disconnects, the handler keeps running and its events are saved, so the client can return with `SubscribeToTask` or `GetTask`. The same is true for `returnImmediately`. When a handler throws during a streaming send, the sender gets the error and the task is saved as failed. Stopping the server cancels running handlers.
+
+On HTTP+JSON, an error before the first event gets a normal error response (for example 404 for an unknown task). An error after the stream has started can only close it, so a stream that ends without a terminal event was cut short. If an agent writes nothing for five seconds, the server sends the response headers without waiting longer.
+
+Set `Capabilities.Streaming = false` in the Agent Card to refuse streaming operations with `UnsupportedOperation`. A card that does not set the value keeps streaming.
+
+### Protocol version and request limits
+
+A request may name its A2A version in the `A2A-Version` header, in a query parameter of the same name on the HTTP bindings, or in the `a2a-version` gRPC metadata key. Only `Major.Minor` counts, so `1.0.3` is served as `1.0`. Any other version is refused with `VersionNotSupported` before the operation runs. `A2AProtocolException.SupportedVersions` lists what the server accepts, on every Voltaic client:
+
+```csharp
+catch (A2AProtocolException ex) when (ex.ErrorCode == A2AErrorCode.VersionNotSupported)
+{
+    Console.WriteLine("The agent supports: " + String.Join(", ", ex.SupportedVersions));
+}
+```
+
+| Setting on `A2AHttpServer` and `A2AGrpcServer` | Default | Effect |
+|---|---|---|
+| `RequireVersionHeader` | `false` | When true, a request without a version is refused too. When false it is served as 1.0 |
+| `MaxRequestBodySize` | 16 MiB | A larger body gets HTTP 413, or `RESOURCE_EXHAUSTED` on gRPC. Files sent inline count after base64 encoding |
+| `AgentCardMaxAge` | 5 minutes | Sent as `Cache-Control: public, max-age=300` with the public card. Zero sends `no-cache` |
+
+The public card has an `ETag`, and a matching `If-None-Match` gets 304. The extended card depends on the caller and is sent with `private, no-store`. Set `MaxRequestBodySize` before starting `A2AGrpcServer`: the web server underneath reads a whole request before Voltaic sees it, so Voltaic also gives it a limit of twice that size, and a body over that closes the connection.
 
 ### Push notifications
 
@@ -1235,6 +1281,7 @@ Voltaic servers usually run on a developer workstation or next to data they expo
 | CORS | `McpHttpServer`, `A2AHttpServer` | The allowed origin is echoed (never `*`) with `Vary: Origin`. A preflight gets back the header names it asks for (valid tokens only), so custom headers such as `X-API-Key` or `Mcp-Param-*` work; otherwise an explicit `Access-Control-Allow-Headers` list that includes `Authorization` is sent. `WWW-Authenticate` is exposed so browser clients can read an OAuth challenge | `EnableCors`, `CorsHeaders` |
 | Loopback-only clients for loopback binds | `McpHttpServer`, `McpWebsocketsServer`, `A2AHttpServer`, `A2AGrpcServer` | On when the host name is `localhost`, `127.x.x.x`, or `::1`: a request from any other address gets 403. On Windows, `HttpListener` serves a `localhost` prefix on every interface and routes by the spoofable `Host` header, so this check is what keeps it local | Bind to `+`/`*` or a specific address, or set `RestrictToLoopbackClients = false` |
 | JSON bodies on `POST /mcp` | `McpHttpServer` | A `Content-Type` other than `application/json` gets 415. A request with no `Content-Type` is accepted only without an `Origin` header (a non-browser client), because a browser can send such a body without a CORS preflight. A missing `Accept` header counts as `*/*` | None needed |
+| Request body size | `A2AHttpServer`, `A2AGrpcServer` | 16 MiB; a larger body gets 413, or `RESOURCE_EXHAUSTED` on gRPC | `MaxRequestBodySize` |
 | Webhook targets | `A2AHttpServer`, `A2AGrpcServer` | Push notification URLs must not target loopback, private, or link-local addresses; checked when the config is created and again when connecting | `PushNotificationUrlValidator` |
 | Initialize-only sessions, principal binding | `McpHttpServer` | See [Sessions](#sessions) | None (since v2.1.4 `RequireInitializedSessions` is obsolete and ignored) |
 | Strict framing | `JsonRpcServer`, `McpTcpServer`, `JsonRpcClient`, `McpTcpClient` | Only `Content-Length` and `Content-Type` header lines (1024 bytes at most) are accepted, and `McpTcpServer` also accepts newline-delimited JSON but closes the connection on a line that is not JSON, so an HTTP request from a browser `fetch()` is dropped before anything runs | None; Voltaic, LSP-style, and newline-delimited MCP clients send only those |
@@ -1565,6 +1612,7 @@ Most upgrades within 2.x need no code changes; code that follows the MCP specifi
 - **Handshake and liveness (v2.1.5, v2.1.7):** stream clients initialize on connect (`AutoInitialize`), and both sides ping every 30 seconds (`PingIntervalMs`, `PingFailureThreshold`).
 - **Schemas (v2.1.7 to v2.1.11):** tool schemas are checked at `RegisterTool` in their declared dialect (2020-12 or draft-07), and `pattern` uses ECMA-262 syntax and semantics.
 - **Limits (v2.1.11, v2.1.13):** `RateLimits` per client, `MaxMessageSize` on every transport, and `MaxSessions`/`MaxSessionsPerClient` on `McpHttpServer` (set `ClientIdentifier` behind a reverse proxy).
+- **A2A 1.0 conformance (v2.6.0):** streams end with their task, unsupported `A2A-Version` values are refused, finished tasks cannot change, request bodies are limited to 16 MiB, and Agent Cards can be cached for five minutes. See [UPGRADING.md](UPGRADING.md#upgrading-to-v260).
 - **PROXY protocol v2 (v2.5.0):** off by default; nothing changes for existing code. See [Behind a TCP load balancer](#behind-a-tcp-load-balancer-proxy-protocol-v2).
 - **Caller-supplied HTTP handler (v2.4.0):** new constructors only; nothing changes for existing code. See [Supplying the HTTP handler](#supplying-the-http-handler-connecting-to-untrusted-urls).
 - **Native AOT (v2.3.0):** Voltaic is `IsAotCompatible`. Nothing changes without Native AOT; under Native AOT, add a `JsonSerializerContext` for your own types with `VoltaicJson.AddTypeInfoResolver` and replace anonymous types. See [Native AOT and trimming](#native-aot-and-trimming).
@@ -1625,7 +1673,7 @@ Check out the `src/Test.*` projects for working examples:
 - **Test.A2AServer**: Manual A2A server harness with JSON-RPC, HTTP+JSON, gRPC, task inspection, and push config commands
 - **Test.A2AClient**: Manual A2A client for Agent Card discovery, JSON-RPC, HTTP+JSON, gRPC, streaming, and push config calls
 - **Test.Aot**: Native AOT smoke test with a `JsonSerializerContext`, covering every transport
-- **Test.Shared**: Shared Touchstone descriptors and the central 870-case API/protocol matrix
+- **Test.Shared**: Shared Touchstone descriptors and the central 960-case API/protocol matrix
 - **Test.Automated**: Touchstone console runner
 - **Test.Xunit** / **Test.Nunit**: Touchstone adapter projects for `dotnet test`
 
@@ -1701,7 +1749,7 @@ dotnet build src/Voltaic/Voltaic.csproj
 # Run Touchstone console tests
 dotnet run --project src/Test.Automated/Test.Automated.csproj --framework net8.0
 
-# The shared suite currently projects 870 cases through the console, xUnit, and NUnit runners
+# The shared suite currently projects 960 cases through the console, xUnit, and NUnit runners
 
 # Export Touchstone JSON results
 dotnet run --project src/Test.Automated/Test.Automated.csproj --framework net8.0 -- --results artifacts/test-results/voltaic-touchstone.json

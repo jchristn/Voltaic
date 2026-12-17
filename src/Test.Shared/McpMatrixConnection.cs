@@ -25,19 +25,21 @@ namespace Test.Shared
         public IMcpRawChannel Channel { get; }
 
         /// <summary>
-        /// Starts a fixture server on the transport and connects a raw channel to it.
+        /// Starts a fixture server on the transport and connects a raw channel to it, with
+        /// <see cref="McpMatrixFixture.AnswerUnknownToolAsync"/> set when <paramref name="answerUnknownTools"/> is true.
         /// </summary>
-        public static async Task<McpMatrixConnection> OpenAsync(string transport, CancellationToken token)
+        public static async Task<McpMatrixConnection> OpenAsync(string transport, CancellationToken token, bool answerUnknownTools = false)
         {
             switch (transport)
             {
                 case "stdio":
-                    return new McpMatrixConnection(McpRawStreamChannel.StartStdio("--matrix"), null);
+                    return new McpMatrixConnection(McpRawStreamChannel.StartStdio(answerUnknownTools ? "--matrix-unknown-tools" : "--matrix"), null);
                 case "tcp":
                     TcpJsonRpcFixture tcp = await TcpJsonRpcFixture.StartMcpTcpAsync(token, s =>
                     {
                         s.PingIntervalMs = 0;
                         McpMatrixFixture.Configure(s.RegisterTool, s.RegisterResource, s.RegisterPrompt);
+                        if (answerUnknownTools) s.UnknownToolHandler = McpMatrixFixture.AnswerUnknownToolAsync;
                     }).ConfigureAwait(false);
                     return new McpMatrixConnection(await McpRawStreamChannel.ConnectTcpAsync(tcp.Port, token).ConfigureAwait(false), tcp);
                 case "websocket":
@@ -45,12 +47,14 @@ namespace Test.Shared
                     {
                         s.PingIntervalMs = 0;
                         McpMatrixFixture.Configure(s.RegisterTool, s.RegisterResource, s.RegisterPrompt);
+                        if (answerUnknownTools) s.UnknownToolHandler = McpMatrixFixture.AnswerUnknownToolAsync;
                     }).ConfigureAwait(false);
                     return new McpMatrixConnection(await McpRawWebSocketChannel.ConnectAsync(ws.Url, token).ConfigureAwait(false), ws);
                 case "http":
                     HttpMcpTestServerFixture http = await HttpMcpTestServerFixture.StartAsync(token, s =>
                     {
                         McpMatrixFixture.Configure(s.RegisterTool, s.RegisterResource, s.RegisterPrompt);
+                        if (answerUnknownTools) s.UnknownToolHandler = McpMatrixFixture.AnswerUnknownToolAsync;
                     }).ConfigureAwait(false);
                     return new McpMatrixConnection(new McpRawHttpChannel(http.BaseUrl + "/mcp"), http);
                 default:

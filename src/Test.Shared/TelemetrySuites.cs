@@ -163,7 +163,7 @@ namespace Test.Shared
                         TestAssert.True(capture.Find(VoltaicTelemetryNames.McpSchemaValidations, VoltaicTelemetryNames.AttrKind, "input", Outcome, "invalid").Count > 0, "The failed validation is counted.");
                         TestAssert.True(capture.Find(VoltaicTelemetryNames.McpToolDuration, VoltaicTelemetryNames.AttrToolName, "telemetry_throw", Outcome, "handler_exception", ErrorType, "InvalidOperationException").Count > 0, "A throwing handler is handler_exception with its type.");
                         TestAssert.True(capture.Find(VoltaicTelemetryNames.McpToolStageDuration, VoltaicTelemetryNames.AttrStage, "execute", Outcome, "error").Count > 0, "The execute stage is an error.");
-                        TestAssert.True(capture.Find(VoltaicTelemetryNames.McpToolDuration, VoltaicTelemetryNames.AttrToolName, "_OTHER", Outcome, "protocol_error", ErrorType, "-32602").Count > 0, "An unknown tool is protocol_error under _OTHER.");
+                        TestAssert.True(capture.Find(VoltaicTelemetryNames.McpToolDuration, VoltaicTelemetryNames.AttrToolName, "_OTHER", Outcome, "unknown_tool", ErrorType, "-32602").Count > 0, "An unknown tool is unknown_tool under _OTHER.");
                         TestAssert.True(capture.Find(VoltaicTelemetryNames.McpRateLimitDecisions, VoltaicTelemetryNames.AttrKind, "tools", Outcome, "rejected").Count > 0, "The rate limiter's refusal is counted.");
                         TestAssert.True(capture.Find(VoltaicTelemetryNames.McpToolDuration, VoltaicTelemetryNames.AttrToolName, "telemetry_limited", Outcome, "rate_limited").Count > 0, "A refused call is rate_limited.");
 

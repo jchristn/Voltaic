@@ -110,6 +110,7 @@ Public APIs are grouped under `Voltaic.Core`, `Voltaic.Mcp`, and `Voltaic.A2A`. 
 | `McpCancelledNotification` | Covered | `McpProtocol.Content.CompletionAndUtilitySerialization`, HTTP/TCP/WebSocket notification helper coverage |
 | `McpProgressNotification` | Covered | `McpProtocol.Content.CompletionAndUtilitySerialization`, HTTP/TCP/WebSocket notification helper coverage |
 | `McpSetLogLevelRequest` | Covered | `ApiSurface.Inventory.ExportedTypesAreTracked`, `McpHttp.Registry.Matrix.LoggingSetLevel` |
+| `McpUnknownToolCall` | Covered | `Mcp.UnknownTool.*` |
 | `McpSubscriptionFilter` | Covered | `Mcp.Closeout.HttpClientListens` (the filter `McpHttpClient.ListenAsync` sends) |
 | `McpLogMessageNotification` | Covered | `McpProtocol.Content.CompletionAndUtilitySerialization`, HTTP/TCP/WebSocket notification helper coverage |
 | Public type inventory | Covered | `ApiSurface.Inventory.*` |

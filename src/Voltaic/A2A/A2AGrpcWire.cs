@@ -142,7 +142,7 @@ namespace Voltaic.A2A
             }
 
             string message = Uri.UnescapeDataString(GetGrpcHeader(response, "grpc-message") ?? "gRPC request failed.");
-            throw new A2AProtocolException(FromGrpcStatus(status), message);
+            throw DecodeVersionError(GetGrpcHeader(response, StatusDetailsTrailer), message) ?? new A2AProtocolException(FromGrpcStatus(status), message);
         }
 
         public static int ToGrpcStatus(Exception ex)
@@ -158,10 +158,12 @@ namespace Voltaic.A2A
                     A2AErrorCode.TaskNotCancelable => 9,
                     A2AErrorCode.PushNotificationNotSupported => 9,
                     A2AErrorCode.ExtendedAgentCardNotConfigured => 9,
+                    A2AErrorCode.VersionNotSupported => 9,
                     _ => 13
                 };
             }
 
+            if (ex is MessageTooLargeException) return 8;
             if (ex is InvalidProtocolBufferException) return 3;
             if (ex is OperationCanceledException) return 1;
             return 13;

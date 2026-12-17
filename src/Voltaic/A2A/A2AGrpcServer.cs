@@ -48,6 +48,7 @@ namespace Voltaic.A2A
         private readonly A2AHttpServer _Endpoint;
         private readonly List<Webserver> _Servers = new List<Webserver>();
         private CancellationTokenRegistration _StopRegistration;
+        private CancellationTokenSource? _Lifetime;
         private bool _IsDisposed;
         private OriginPolicy _OriginPolicy = new OriginPolicy();
         private readonly object _LifecycleLock = new object();
@@ -72,6 +73,9 @@ namespace Voltaic.A2A
             RestrictToLoopbackClients = LoopbackAddresses.IsLoopbackHostname(hostname);
             _Port = port;
             _Endpoint = new A2AHttpServer(hostname, port, agentCard, handler, taskStore);
+
+            // Background work (events applied after a call, push deliveries) is logged by the endpoint.
+            _Endpoint.Log += (sender, message) => LogMessage(message);
         }
 
         /// <summary>
@@ -170,6 +174,43 @@ namespace Voltaic.A2A
         {
             get => _Endpoint.PushNotificationMaxAttempts;
             set => _Endpoint.PushNotificationMaxAttempts = value;
+        }
+
+        /// <summary>
+        /// Gets or sets whether a call must say which A2A protocol version it uses, in the <c>a2a-version</c> metadata key.
+        /// See <see cref="A2AHttpServer.RequireVersionHeader"/>. Default is false, which serves a call without one as
+        /// <c>1.0</c>. A refused call ends with <c>FAILED_PRECONDITION</c>, and <c>grpc-status-details-bin</c> names the
+        /// supported versions.
+        /// </summary>
+        public bool RequireVersionHeader
+        {
+            get => _Endpoint.RequireVersionHeader;
+            set => _Endpoint.RequireVersionHeader = value;
+        }
+
+        /// <summary>
+        /// Gets or sets the maximum size in bytes of one request body, including the 5-byte gRPC frame header. A larger one
+        /// ends with <c>RESOURCE_EXHAUSTED</c>. The web server underneath reads a request fully before Voltaic sees it, so
+        /// <see cref="StartAsync"/> also gives it a limit of twice this size as a bound on memory; a body over that closes
+        /// the whole connection, including other calls on it. Set it before <see cref="StartAsync"/>. Default is 16 MiB
+        /// (16777216 bytes). Minimum is 4096 bytes.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is below 4096.</exception>
+        public int MaxRequestBodySize
+        {
+            get => _Endpoint.MaxRequestBodySize;
+            set => _Endpoint.MaxRequestBodySize = value;
+        }
+
+        /// <summary>
+        /// Gets or sets how long a client may reuse the public Agent Card before it asks again. See
+        /// <see cref="A2AHttpServer.AgentCardMaxAge"/>. Default is 5 minutes. Minimum is zero, maximum is 365 days.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
+        public TimeSpan AgentCardMaxAge
+        {
+            get => _Endpoint.AgentCardMaxAge;
+            set => _Endpoint.AgentCardMaxAge = value;
         }
 
         /// <summary>
@@ -358,6 +399,11 @@ namespace Voltaic.A2A
                     throw new InvalidOperationException("Server is already started.");
                 }
 
+                // Set before the first request can arrive: agent work that outlives its request runs on this.
+                _Lifetime?.Dispose();
+                _Lifetime = new CancellationTokenSource();
+                _Endpoint.HostToken = _Lifetime.Token;
+
                 Webserver primary = new Webserver(CreateSettings(NormalizeListenHostname(_Hostname)), HandleRequestAsync);
                 primary.Start();
                 _Servers.Add(primary);
@@ -409,6 +455,7 @@ namespace Voltaic.A2A
                 registration = _StopRegistration;
                 _Servers.Clear();
                 _StopRegistration = default;
+                _Lifetime?.Cancel();
             }
 
             registration.Unregister();
@@ -447,6 +494,7 @@ namespace Voltaic.A2A
             Stop();
             _IsDisposed = true;
             _Endpoint.Dispose();
+            _Lifetime?.Dispose();
         }
 
         private async Task HandleRequestAsync(HttpContextBase context)
@@ -501,7 +549,7 @@ namespace Voltaic.A2A
                         context.Request.Method == WatsonHttpMethod.GET &&
                         StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.AgentCardPath))
                     {
-                        await SendJsonAsync(context, AgentCard, context.Token).ConfigureAwait(false);
+                        await SendAgentCardAsync(context, context.Token).ConfigureAwait(false);
                         return;
                     }
 
@@ -509,7 +557,17 @@ namespace Voltaic.A2A
                         context.Request.Method == WatsonHttpMethod.GET &&
                         StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.ExtendedAgentCardPath))
                     {
-                        await SendJsonAsync(context, GetExtendedAgentCard(), context.Token).ConfigureAwait(false);
+                        A2AProtocolException? refused = CheckVersion(context, VoltaicTelemetryNames.TransportA2AHttpJson);
+                        if (refused != null)
+                        {
+                            // This endpoint speaks HTTP+JSON, so its version error does too.
+                            await SendJsonAsync(context, A2ARestErrors.Body(refused.ErrorCode, refused.Message, A2ARestErrors.Metadata(refused)), context.Token, A2ARestErrors.HttpStatus(refused.ErrorCode)).ConfigureAwait(false);
+                            return;
+                        }
+
+                        AgentCard extended = GetExtendedAgentCard();
+                        context.Response.Headers.Set("Cache-Control", A2ACardCaching.PrivateCacheControl);
+                        await SendJsonAsync(context, extended, context.Token).ConfigureAwait(false);
                         return;
                     }
 
@@ -528,8 +586,17 @@ namespace Voltaic.A2A
                     // Watson's server span for this HTTP/2 request is current, so this operation nests under it.
                     operation = A2AHttpServer.StartBindingOperation(VoltaicTelemetryNames.TransportA2AGrpc, A2ATelemetry.GrpcMethodOf(path));
 
+                    A2AProtocolException? unsupported = CheckVersion(context, VoltaicTelemetryNames.TransportA2AGrpc);
+                    if (unsupported != null) throw unsupported;
+
                     byte[] body = await context.Request.ReadBodyAsync(context.Token).ConfigureAwait(false);
-                    byte[] payload = A2AGrpcWire.DecodeSinglePayload(body);
+                    if (body != null && body.Length > MaxRequestBodySize)
+                    {
+                        VoltaicInstruments.RejectedMessage(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AGrpc, "too_large");
+                        throw new MessageTooLargeException(MaxRequestBodySize);
+                    }
+
+                    byte[] payload = A2AGrpcWire.DecodeSinglePayload(body!);
 
                     switch (path)
                     {
@@ -686,7 +753,7 @@ namespace Voltaic.A2A
             catch (Exception ex)
             {
                 LogMessage($"A2A gRPC stream error: {ex}");
-                SetGrpcStatus(context, A2AGrpcWire.ToGrpcStatus(ex), ClientErrorMessage(ex));
+                SetGrpcError(context, ex);
             }
 
             await context.Response.SendChunk(Array.Empty<byte>(), true, token).ConfigureAwait(false);
@@ -700,7 +767,7 @@ namespace Voltaic.A2A
             }
 
             PrepareGrpcResponse(context);
-            SetGrpcStatus(context, A2AGrpcWire.ToGrpcStatus(ex), ClientErrorMessage(ex));
+            SetGrpcError(context, ex);
             await context.Response.Send(Array.Empty<byte>(), token).ConfigureAwait(false);
         }
 
@@ -731,9 +798,41 @@ namespace Voltaic.A2A
             }
         }
 
-        private static async Task SendJsonAsync(HttpContextBase context, object value, CancellationToken token)
+        private static void SetGrpcError(HttpContextBase context, Exception ex)
         {
+            string message = ClientErrorMessage(ex);
+            SetGrpcStatus(context, A2AGrpcWire.ToGrpcStatus(ex), message);
+            string? details = A2AGrpcWire.EncodeStatusDetails(ex, message);
+            if (details != null) context.Response.Trailers.Set(A2AGrpcWire.StatusDetailsTrailer, details);
+        }
+
+        private A2AProtocolException? CheckVersion(HttpContextBase context, string transport)
+        {
+            return A2AVersionCheck.Check(context.Request.RetrieveHeaderValue(A2AProtocol.VersionHeader), RequireVersionHeader, transport);
+        }
+
+        private async Task SendAgentCardAsync(HttpContextBase context, CancellationToken token)
+        {
+            byte[] body = Encoding.UTF8.GetBytes(VoltaicJsonSerializer.Serialize(AgentCard, A2AJson.DefaultOptions));
+            string etag = A2ACardCaching.ETag(body);
+            context.Response.Headers.Set("ETag", etag);
+            context.Response.Headers.Set("Cache-Control", A2ACardCaching.CacheControl(AgentCardMaxAge));
+            context.Response.Headers.Set(A2AProtocol.VersionHeader, A2AProtocol.ProtocolVersion);
+            if (A2ACardCaching.Matches(context.Request.RetrieveHeaderValue("If-None-Match"), etag))
+            {
+                context.Response.StatusCode = 304;
+                await context.Response.Send(token).ConfigureAwait(false);
+                return;
+            }
+
             context.Response.StatusCode = 200;
+            context.Response.ContentType = "application/json";
+            await context.Response.Send(body, token).ConfigureAwait(false);
+        }
+
+        private static async Task SendJsonAsync(HttpContextBase context, object value, CancellationToken token, int status = 200)
+        {
+            context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
             context.Response.Headers.Set(A2AProtocol.VersionHeader, A2AProtocol.ProtocolVersion);
             string json = VoltaicJsonSerializer.Serialize(value, A2AJson.DefaultOptions);
@@ -771,6 +870,7 @@ namespace Voltaic.A2A
         private static string ClientErrorMessage(Exception ex)
         {
             if (ex is A2AProtocolException) return ex.Message;
+            if (ex is MessageTooLargeException) return ex.Message;
             if (ex is InvalidProtocolBufferException) return "Invalid request message.";
             if (ex is OperationCanceledException) return "Request cancelled.";
             return "Internal error.";
@@ -798,6 +898,7 @@ namespace Voltaic.A2A
             settings.Protocols.EnableHttp2 = true;
             settings.Protocols.EnableHttp2Cleartext = true;
             settings.Protocols.EnableHttp3 = false;
+            settings.IO.MaxRequestBodySize = 2L * MaxRequestBodySize;
 
             // Watson measures the HTTP/2 layer itself (meter and activity source "Watson"): request metrics and one
             // server span per call that adopts an inbound traceparent. Voltaic's per-method spans nest under it.

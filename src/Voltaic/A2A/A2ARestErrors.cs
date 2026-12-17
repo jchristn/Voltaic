@@ -33,7 +33,7 @@ namespace Voltaic.A2A
         /// <summary>
         /// Builds the <c>google.rpc.Status</c> body. A2A-specific errors carry an <c>ErrorInfo</c> detail with the reason.
         /// </summary>
-        internal static Dictionary<string, object?> Body(A2AErrorCode code, string message)
+        internal static Dictionary<string, object?> Body(A2AErrorCode code, string message, Dictionary<string, string>? metadata = null)
         {
             int status = HttpStatus(code);
             Dictionary<string, object?> error = new Dictionary<string, object?>
@@ -53,11 +53,41 @@ namespace Voltaic.A2A
                         { "@type", ErrorInfoType },
                         { "reason", reason },
                         { "domain", Domain },
-                        { "metadata", new Dictionary<string, string>() }
+                        { "metadata", metadata ?? new Dictionary<string, string>() }
                     }
                 };
 
             return new Dictionary<string, object?> { { "error", error } };
+        }
+
+        /// <summary>
+        /// Builds the <c>google.rpc.Status</c> body for a request body over the size limit (HTTP 413).
+        /// </summary>
+        internal static Dictionary<string, object?> TooLargeBody(string message)
+        {
+            return new Dictionary<string, object?>
+            {
+                {
+                    "error", new Dictionary<string, object?>
+                    {
+                        { "code", 413 },
+                        { "status", "RESOURCE_EXHAUSTED" },
+                        { "message", message },
+                        { "details", new List<object>() }
+                    }
+                }
+            };
+        }
+
+        /// <summary>
+        /// The <c>ErrorInfo</c> metadata of an error: the supported versions of a refused version, as one comma-separated
+        /// string because metadata values are strings. Empty for other errors.
+        /// </summary>
+        internal static Dictionary<string, string> Metadata(A2AProtocolException? error)
+        {
+            Dictionary<string, string> metadata = new Dictionary<string, string>();
+            if (error != null && error.SupportedVersions.Count > 0) metadata[A2AVersionCheck.DataKey] = String.Join(",", error.SupportedVersions);
+            return metadata;
         }
 
         /// <summary>
@@ -107,7 +137,7 @@ namespace Voltaic.A2A
             }
         }
 
-        private static string? Reason(A2AErrorCode code)
+        internal static string? Reason(A2AErrorCode code)
         {
             return code switch
             {
@@ -124,7 +154,7 @@ namespace Voltaic.A2A
             };
         }
 
-        private static A2AErrorCode? FromReason(string? reason)
+        internal static A2AErrorCode? FromReason(string? reason)
         {
             foreach (A2AErrorCode code in Enum.GetValues<A2AErrorCode>())
             {

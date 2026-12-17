@@ -58,6 +58,23 @@ namespace Voltaic.Mcp
         }
 
         /// <summary>
+        /// Gets or sets a function that answers a <c>tools/call</c> for a name that is not registered, for example to
+        /// point the model at the new name of a renamed tool. MCP clients cache tool lists and models repeat names from
+        /// earlier in a conversation, so such calls arrive whenever the tool list changes. When null (the default), or
+        /// when the function returns null, the client gets the JSON-RPC error <c>-32602</c> (tool not found). A returned
+        /// result is sent as a registered tool's result would be; set <see cref="McpToolCallResult.IsError"/> when the
+        /// call did not do what the model asked. Exceptions, cancellation, <see cref="McpToolCallContext.Current"/>, and
+        /// <see cref="RateLimits"/> also apply as they do to a registered tool. Registered tools never reach the function,
+        /// and <c>tools/list</c> does not change. Called concurrently, so it must be thread-safe; changing the property
+        /// affects later calls only.
+        /// </summary>
+        public Func<McpUnknownToolCall, CancellationToken, Task<McpToolCallResult?>>? UnknownToolHandler
+        {
+            get => _Endpoint.UnknownToolHandler;
+            set => _Endpoint.UnknownToolHandler = value;
+        }
+
+        /// <summary>
         /// Gets or sets the newest protocol revision the server agrees to during an <c>initialize</c>
         /// handshake. A client that requests a newer revision, or a stateless-era revision such as
         /// <c>2026-07-28</c> (which defines no <c>initialize</c> request and no sessions), is answered with

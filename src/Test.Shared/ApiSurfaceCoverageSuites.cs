@@ -180,6 +180,7 @@ namespace Test.Shared
                             "Voltaic.Mcp.McpProtocolEra",
                             "Voltaic.Mcp.McpProtocolVersionInfo",
                             "Voltaic.Mcp.McpResolvedVersion",
+                            "Voltaic.Mcp.McpUnknownToolCall",
                             "Voltaic.Mcp.McpVersionResolver",
                             "Voltaic.Mcp.McpDiscoverResult",
                             "Voltaic.Mcp.McpInputRequest",

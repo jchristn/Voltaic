@@ -41,7 +41,7 @@ namespace Voltaic.A2A
             if (!streaming && context.Configuration?.ReturnImmediately == true)
             {
                 AgentTask accepted = await SaveAcceptedTaskAsync(context, token).ConfigureAwait(false);
-                CancellationToken backgroundToken = _TokenSource?.Token ?? token;
+                CancellationToken backgroundToken = ServerLifetime ?? token;
                 _ = Task.Run(() => ExecuteHandlerAndApplyEventsAsync(handler, context, backgroundToken), backgroundToken);
                 return new SendMessageResponse { Task = accepted };
             }
@@ -116,33 +116,46 @@ namespace Voltaic.A2A
             catch (Exception ex) when (!(ex is OperationCanceledException && token.IsCancellationRequested))
             {
                 LogMessage($"A2A background handler error: {ex.Message}");
-                await ApplyEventAsync(new StreamResponse
+                await ApplyHandlerFailureAsync(context).ConfigureAwait(false);
+            }
+        }
+
+        // Records a handler error on the task, so that pollers and subscribers are not left waiting. The text is generic; the
+        // detail is logged.
+        private async Task ApplyHandlerFailureAsync(A2ARequestContext context)
+        {
+            await ApplyEventAsync(new StreamResponse
+            {
+                StatusUpdate = new TaskStatusUpdateEvent
                 {
-                    StatusUpdate = new TaskStatusUpdateEvent
+                    TaskId = context.TaskId,
+                    ContextId = context.ContextId,
+                    Status = new TaskStatus
                     {
-                        TaskId = context.TaskId,
-                        ContextId = context.ContextId,
-                        Status = new TaskStatus
+                        State = TaskState.Failed,
+                        Timestamp = DateTimeOffset.UtcNow,
+                        Message = new Message
                         {
-                            State = TaskState.Failed,
-                            Timestamp = DateTimeOffset.UtcNow,
-                            Message = new Message
-                            {
-                                Role = Role.Agent,
-                                MessageId = Guid.NewGuid().ToString("N"),
-                                TaskId = context.TaskId,
-                                ContextId = context.ContextId,
-                                Parts = new List<Part> { Part.FromText("Agent handler failed.") }
-                            }
+                            Role = Role.Agent,
+                            MessageId = Guid.NewGuid().ToString("N"),
+                            TaskId = context.TaskId,
+                            ContextId = context.ContextId,
+                            Parts = new List<Part> { Part.FromText("Agent handler failed.") }
                         }
                     }
-                }, context, CancellationToken.None).ConfigureAwait(false);
-            }
+                }
+            }, context, CancellationToken.None).ConfigureAwait(false);
         }
 
         private async Task<AgentTask> SaveAcceptedTaskAsync(A2ARequestContext context, CancellationToken token)
         {
-            AgentTask task = context.ExistingTask?.Clone() ?? new AgentTask
+            using A2ATaskGate gate = await _Gates.AcquireAsync(context.TaskId, token).ConfigureAwait(false);
+
+            // The task may have moved on, or ended, since the request was resolved.
+            AgentTask? current = context.ExistingTask == null ? null : await _TaskStore.GetTaskAsync(context.TaskId, token).ConfigureAwait(false) ?? context.ExistingTask;
+            if (current != null && IsTerminal(current.Status.State)) throw A2AProtocolException.UnsupportedOperation("Task is terminal and cannot accept new messages.");
+
+            AgentTask task = current?.Clone() ?? new AgentTask
             {
                 Id = context.TaskId,
                 ContextId = context.ContextId,
@@ -163,42 +176,6 @@ namespace Voltaic.A2A
 
             await _TaskStore.SaveTaskAsync(task.Id, task, token).ConfigureAwait(false);
             return task.WithHistoryTrimmedTo(context.Configuration?.HistoryLength);
-        }
-
-        /// <summary>
-        /// Handles <c>SendStreamingMessage</c>: runs the agent handler and yields each event as it is applied to
-        /// the task store.
-        /// </summary>
-        /// <param name="request">The request. Must contain a message.</param>
-        /// <param name="token">Cancellation token for the stream.</param>
-        /// <returns>The agent's events, in order.</returns>
-        /// <exception cref="A2AProtocolException">Thrown with <see cref="A2AErrorCode.InvalidParams"/>, <see cref="A2AErrorCode.TaskNotFound"/>, <see cref="A2AErrorCode.UnsupportedOperation"/>, or <see cref="A2AErrorCode.InternalError"/> under the same conditions as <see cref="SendMessageAsync"/>.</exception>
-        public async IAsyncEnumerable<StreamResponse> SendStreamingMessageAsync(SendMessageRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
-        {
-            A2ARequestContext context = await ResolveContextAsync(request, true, token).ConfigureAwait(false);
-            A2AAgentEventQueue queue = new A2AAgentEventQueue();
-            IA2AAgentHandler handler = Handler ?? throw new A2AProtocolException(A2AErrorCode.InternalError, "No A2A handler is registered.");
-            RegisterMessagePushConfig(context);
-
-            Task handlerTask = Task.Run(async () =>
-            {
-                try
-                {
-                    await ExecuteAgentAsync(handler, context, queue, "streaming", token).ConfigureAwait(false);
-                }
-                finally
-                {
-                    queue.Complete();
-                }
-            }, token);
-
-            await foreach (StreamResponse item in queue.ReadAllAsync(token).ConfigureAwait(false))
-            {
-                await ApplyEventAsync(item, context, token).ConfigureAwait(false);
-                yield return item;
-            }
-
-            await handlerTask.ConfigureAwait(false);
         }
 
         /// <summary>
@@ -266,38 +243,6 @@ namespace Voltaic.A2A
             }
 
             return await _TaskStore.GetTaskAsync(request.Id, token).ConfigureAwait(false) ?? throw A2AProtocolException.TaskNotFound(request.Id);
-        }
-
-        /// <summary>
-        /// Handles <c>SubscribeToTask</c>: yields the current task, then every later event for it until the caller
-        /// stops enumerating or <paramref name="token"/> is canceled.
-        /// </summary>
-        /// <param name="request">The request.</param>
-        /// <param name="token">Cancellation token for the stream.</param>
-        /// <returns>The current task followed by its later events.</returns>
-        /// <exception cref="A2AProtocolException">Thrown with <see cref="A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="A2AErrorCode.TaskNotFound"/> when no task has the ID, or <see cref="A2AErrorCode.UnsupportedOperation"/> when the task is terminal.</exception>
-        public async IAsyncEnumerable<StreamResponse> SubscribeToTaskAsync(SubscribeToTaskRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
-        {
-            if (String.IsNullOrWhiteSpace(request.Id)) throw A2AProtocolException.InvalidParams("SubscribeToTask requires id.");
-            AgentTask task = await _TaskStore.GetTaskAsync(request.Id, token).ConfigureAwait(false) ?? throw A2AProtocolException.TaskNotFound(request.Id);
-            if (IsTerminal(task.Status.State))
-            {
-                throw A2AProtocolException.UnsupportedOperation("Cannot subscribe to a terminal task.");
-            }
-
-            Channel<StreamResponse> channel = _Notifier.CreateChannel(request.Id);
-            try
-            {
-                yield return new StreamResponse { Task = task };
-                await foreach (StreamResponse item in channel.Reader.ReadAllAsync(token).ConfigureAwait(false))
-                {
-                    yield return item;
-                }
-            }
-            finally
-            {
-                _Notifier.RemoveChannel(request.Id, channel);
-            }
         }
 
         /// <summary>
@@ -427,9 +372,20 @@ namespace Voltaic.A2A
             };
         }
 
+        // Applies one event of a task: read, change, save, announce, and queue for webhooks, as one step per task.
         private async Task ApplyEventAsync(StreamResponse response, A2ARequestContext context, CancellationToken token)
         {
+            using A2ATaskGate gate = await _Gates.AcquireAsync(context.TaskId, token).ConfigureAwait(false);
+
             AgentTask? current = await _TaskStore.GetTaskAsync(context.TaskId, token).ConfigureAwait(false);
+            if (response.Message == null && current != null && IsTerminal(current.Status.State))
+            {
+                // A terminal task cannot change. A handler that keeps writing after a cancel ends up here.
+                string kind = response.Task != null ? "task" : response.StatusUpdate != null ? "status" : "artifact";
+                LogMessage($"Ignored a {kind} event for task {context.TaskId}: the task is already {current.Status.State}");
+                return;
+            }
+
             AgentTask? updated = A2ATaskProjection.Apply(current, response, context);
             if (updated != null)
             {

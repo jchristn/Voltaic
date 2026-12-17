@@ -337,11 +337,7 @@ namespace Test.Shared
 
             private static int GetFreePort()
             {
-                TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
-                listener.Start();
-                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                listener.Stop();
-                return port;
+                return TestPorts.GetFreePort();
             }
         }
 
