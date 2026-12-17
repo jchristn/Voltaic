@@ -136,6 +136,10 @@ namespace Test.Shared
         private static readonly Type[] _NotModels =
         {
             typeof(A2AAgentEventQueue),
+            typeof(A2AAgentRegistry),
+            typeof(A2ACallContext),
+            typeof(A2AEndpointRequest),
+            typeof(InMemoryA2APushConfigStore),
             typeof(A2ARequestContext),
             typeof(InMemoryA2ATaskStore),
             typeof(McpRateLimits)

@@ -4,6 +4,30 @@ Behavior changes that may need action when upgrading, newest first. Each table l
 
 v2.1.1, v2.2.1, v2.4.0, and v2.5.0 need no action (see the README's [Specification conformance](README.md#specification-conformance) section).
 
+## Upgrading to v2.7.0
+
+v2.7.0 adds A2A hosting, isolation, and card signing, and fixes servers that hid a failed start. Code compiles unchanged. These cases may need attention:
+
+| Change | Who is affected | What to do |
+|---|---|---|
+| `StartAsync` of `McpHttpServer`, `McpWebsocketsServer`, `McpTcpServer`, and `JsonRpcServer` throws when the server cannot listen | Applications that start a server without observing the task, or that treated an early return as a stop | Observe the task and handle `HttpListenerException` (HTTP, WebSocket) or `SocketException` (TCP) |
+| Starting an `McpHttpServer` or `McpWebsocketsServer` that is already running throws `InvalidOperationException` | Code that calls `StartAsync` twice | Call it once, or `Stop()` first |
+| `InMemoryA2ATaskStore` shows a caller only the tasks of its own principal | A2A servers with an `AuthenticationHandler` whose principals share tasks | Set `ScopeToPrincipal = false` |
+| A2A tasks are kept apart by tenant | Clients that send a `tenant` on some requests and leave it out, or change it, on others for the same task | Send the same tenant on every request |
+| A request that names two different tenants, in the path and in the body or query, gets `InvalidParams` | Clients that do so | Send one |
+| `A2AHttpJsonClient` sends a request with a `Tenant` to `/{tenant}/...` | Clients of servers without tenant routes, such as Voltaic 2.6.0 and earlier | Leave `Tenant` null for those servers |
+| Agent Cards write `securityRequirements` as `{"schemes":{"name":{"list":[...]}}}` | Voltaic 2.6.0 and earlier clients, which cannot read a card with that form; code that reads the card JSON directly | Upgrade the clients first, or leave `SecurityRequirements` unset until then |
+| A canceled A2A client stream throws `OperationCanceledException` | Code that expected the loop to end quietly when it canceled between two events | Catch the exception |
+| Unreadable A2A request parameters get `InvalidParams` instead of `InternalError` | Clients that matched the old code | Expect HTTP 400 or `-32602` |
+| gRPC clients report the exact A2A error code | Code that expected `UnsupportedOperation` for every `FAILED_PRECONDITION` | Handle `TaskNotCancelable`, `PushNotificationNotSupported`, and the other codes |
+| `GET /tasks/{id}:cancel` is a 404 | Clients that canceled with `GET` | Use `POST`, as the specification defines |
+| Webhook URLs on documentation, benchmarking, and reserved ranges, and IPv6 addresses that stand for a refused IPv4 address, are refused, and the error text changed | Agents whose clients use such addresses; code that matched the text | Use `PushNotificationAddressPolicy.Allow(...)` |
+| A JSON-RPC stream whose connection fails while writing is aborted | None expected | Nothing |
+| The HTTP endpoint of `A2AGrpcServer` answers an extended-card request that fails with an HTTP+JSON error | Code that read the plain text | Read the `error` object |
+| Setting `AgentCard` to null on an A2A server throws | Code that did so | Set a card |
+
+A custom `IA2ATaskStore` still compiles and works, and lets every caller see every task, as before. Implement the overloads that take an `A2ACallContext` to keep callers apart (see [Whose tasks a caller can see](README.md#whose-tasks-a-caller-can-see)).
+
 ## Upgrading to v2.6.0
 
 v2.6.0 brings the A2A servers in line with A2A 1.0. Code compiles unchanged, and applications that use only MCP or JSON-RPC are affected only by the last row. These cases may need attention:

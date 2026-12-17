@@ -33,6 +33,12 @@ namespace Voltaic.A2A
         public const string NotificationTokenHeader = "X-A2A-Notification-Token";
 
         /// <summary>
+        /// Header carrying the ID of a push notification delivery: <c>X-A2A-Notification-Id</c>. Retries of one delivery have
+        /// the same ID, so the receiving webhook can drop duplicates.
+        /// </summary>
+        public const string NotificationIdHeader = "X-A2A-Notification-Id";
+
+        /// <summary>
         /// Well-known Agent Card discovery path.
         /// </summary>
         public const string AgentCardPath = "/.well-known/agent-card.json";

@@ -91,8 +91,8 @@ Voltaic is a library: it has no process, port, or background job of its own beyo
 | MCP tool workflow: validate input, execute, validate output | `McpEndpoint.CallToolAsync` | `voltaic.mcp.tool.duration`, `voltaic.mcp.tool.stage.duration`, `voltaic.mcp.schema.validations` | `tools/call {tool}`, `stage:validate_input`, `stage:execute`, `stage:validate_output` |
 | Limiters, queues, streams | `McpRateLimiter`, `ClientConnection` queue, SSE streams, `subscriptions/listen` | `voltaic.mcp.rate_limit.decisions`, `voltaic.connection.queue.depth/dropped`, `voltaic.mcp.sse.streams.active`, `voltaic.mcp.sse.replayed_events`, `voltaic.mcp.subscriptions.active` | |
 | Server notifications and keep-alive | `McpServerNotifications`, `McpSubscription`, `McpPinger` | `voltaic.mcp.notifications.sent`, `voltaic.mcp.pings`, `voltaic.mcp.ping.connection_failures` | |
-| A2A agent execution and tasks | `A2AHttpServer` (shared by `A2AGrpcServer`) | `voltaic.a2a.agent.duration`, `voltaic.a2a.task.transitions` | `a2a.agent execute` |
-| A2A push notification pipeline: queued, deliver, attempts | `A2AHttpServer` push delivery | `voltaic.a2a.push.deliveries`, `voltaic.a2a.push.stage.duration`, `voltaic.a2a.push.attempt.duration`, `voltaic.a2a.push.pending`, `voltaic.a2a.push.last_success`, `voltaic.a2a.push.url_rejections` | `a2a.push deliver` (Consumer), `a2a.push POST` (Client) |
+| A2A agent execution and tasks | `A2AEndpoint` (behind `A2AHttpServer` and `A2AGrpcServer`) | `voltaic.a2a.agent.duration`, `voltaic.a2a.task.transitions` | `a2a.agent execute` |
+| A2A push notification pipeline: queued, deliver, attempts | `A2AEndpoint` push delivery | `voltaic.a2a.push.deliveries`, `voltaic.a2a.push.stage.duration`, `voltaic.a2a.push.attempt.duration`, `voltaic.a2a.push.pending`, `voltaic.a2a.push.last_success`, `voltaic.a2a.push.url_rejections` | `a2a.push deliver` (Consumer), `a2a.push POST` (Client) |
 | Build information | | `voltaic.build.info` | |
 
 ## Metrics catalog
@@ -135,7 +135,7 @@ Instrument names are dotted. A Prometheus exporter rewrites them to snake case, 
 | `voltaic.a2a.task.transitions` | Counter | {transition} | `a2a.task.state` | `voltaic_a2a_task_transitions_total` | Task status updates applied (`Submitted`, `Working`, `Completed`, `Failed`, `Canceled`, `Rejected`, `InputRequired`, `AuthRequired`). |
 | `voltaic.a2a.push.deliveries` | Counter | {notification} | `voltaic.outcome` (`success`, `error`, `cancelled`) | `voltaic_a2a_push_deliveries_total` | Final outcome of a push notification after all attempts. |
 | `voltaic.a2a.push.stage.duration` | Histogram | s | `voltaic.stage` (`queued`, `deliver`) | `voltaic_a2a_push_stage_duration_seconds` | Time waiting behind earlier deliveries to the same webhook, then delivering (all attempts and backoff). |
-| `voltaic.a2a.push.attempt.duration` | Histogram | s | `voltaic.outcome` (`success`, `http_error`, `exception`), `error.type` | `voltaic_a2a_push_attempt_duration_seconds` | One HTTP POST to a webhook. `error.type` is the status code, `timeout`, or the exception type. |
+| `voltaic.a2a.push.attempt.duration` | Histogram | s | `voltaic.outcome` (`success`, `http_error`, `exception`), `error.type` | `voltaic_a2a_push_attempt_duration_seconds` | One HTTP POST to a webhook. `error.type` is the status code, `timeout`, `hook` when `PushNotificationRequestHook` failed, or the exception type. |
 | `voltaic.a2a.push.pending` | UpDownCounter | {notification} | | `voltaic_a2a_push_pending` | Push notifications queued or being delivered. |
 | `voltaic.a2a.push.url_rejections` | Counter | {url} | `voltaic.reason` (`invalid_url`, `validator`, `address_policy`) | `voltaic_a2a_push_url_rejections_total` | Webhook URLs or resolved addresses refused (SSRF protection). |
 | `voltaic.a2a.push.last_success` | ObservableGauge | s | | `voltaic_a2a_push_last_success_seconds` | Unix time of the last successful delivery in this process. |
@@ -151,7 +151,7 @@ Instrument names are dotted. A Prometheus exporter rewrites them to snake case, 
 | `voltaic.outcome` | `success`, `error`, `cancelled`, `timeout`, plus the domain outcomes listed per metric |
 | `error.type` | A JSON-RPC or A2A error code (`-32601`, `-32001`), an HTTP status code (`503`), `timeout`, or an exception type name (`InvalidOperationException`). Absent on success. |
 | `gen_ai.tool.name` | A registered tool name; `_OTHER` for unknown tools |
-| `http.route` | The configured endpoint path (`/mcp`, `/rpc`, `/events`, `/a2a`), `/`, the Agent Card or protected-resource metadata path, or an A2A REST template (`/tasks/{id}`, `/tasks/{id}:cancel`, `/tasks/{id}/pushNotificationConfigs/{configId}`); `_OTHER` for unmatched paths. Never a raw path. |
+| `http.route` | The configured endpoint path (`/mcp`, `/rpc`, `/events`, `/a2a`), `/`, the Agent Card or protected-resource metadata path, or an A2A REST template (`/tasks/{id}`, `/tasks/{id}:cancel`, `/tasks/{id}/pushNotificationConfigs/{configId}`), with the literal prefix `/{tenant}` when the path names a tenant, and `{AgentsPath}/{agent}` when `A2AEndpoint.AgentsPath` is set; `_OTHER` for unmatched paths. Never a raw path. |
 | `http.response.status_code` | The HTTP status code |
 | `voltaic.reason`, `voltaic.kind`, `voltaic.stage`, `voltaic.role` | The fixed sets listed per metric |
 | `a2a.task.state` | The A2A `TaskState` name |

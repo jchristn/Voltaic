@@ -1,0 +1,13 @@
+namespace Test.Shared
+{
+    /// <summary>
+    /// An Agent Card signed with the official A2A Python SDK (a2a-sdk 1.1.5), once with ES256 and once with RS256, and the
+    /// public keys. The private keys were thrown away.
+    /// </summary>
+    internal static class CardSigningFixtures
+    {
+        public const string PythonKeys = "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"bMcymE3YUcL18NfjakVHLbPp24hr5X2JeDLJQ7g-90M\",\"y\":\"cdpKJlpkXa3v-Q1b8d0CZMEpJ3_-FMiHPcYKKJPqqUM\",\"kid\":\"py-ec\"},{\"kty\":\"RSA\",\"n\":\"z4JKuIdJSLpdhAc_1foawtgaRnjca_Nysc4VacwquBDQJAmN6lQa--ZJpavjBkm1h1J4J8Sz_fBzvDrza9DCtUL-OnKnFf44V6eJtxlcbd3HmcSYOma00tRqSXb3KW68CRFfPHjwO51HlX3MXKeSQmHw8oUDuaiVaejBpAuU1Bn_BBUotN69K7pymii-cm0-t9rLMSoMIqUVSY2kmxKMQGyTFwuD9_SpHwzWxWhvATEKqioDvBMleG9bwwBnUjOfO_UIx9y0GWarYt6z7TT1NSO6KmgT_E7d4AV8WK3cGAcq_mzONnTaGxdqZLGa6hIcpdI_CkohqRwaBtSPuww-dw\",\"e\":\"AQAB\",\"kid\":\"py-rsa\"}]}";
+
+        public const string PythonCard = "{\"name\":\"Gr\\u00fc\\u00dfe Agent \\ud83d\\ude00\",\"description\":\"Signed by the Python SDK. <b>&amp;</b>\",\"supportedInterfaces\":[{\"url\":\"https://agent.example.com/a2a\",\"protocolBinding\":\"JSONRPC\",\"protocolVersion\":\"1.0\"}],\"provider\":{\"url\":\"https://example.com\",\"organization\":\"Example\"},\"version\":\"1.2.3\",\"capabilities\":{\"streaming\":false,\"pushNotifications\":true,\"extensions\":[{\"uri\":\"https://example.com/ext\",\"required\":true,\"params\":{\"limit\":1.5,\"big\":1e+21}}]},\"securitySchemes\":{\"google\":{\"openIdConnectSecurityScheme\":{\"openIdConnectUrl\":\"https://accounts.example.com/.well-known/openid-configuration\"}}},\"securityRequirements\":[{\"schemes\":{\"google\":{\"list\":[\"openid\",\"email\"]}}}],\"defaultInputModes\":[\"text/plain\"],\"defaultOutputModes\":[\"text/plain\"],\"skills\":[{\"id\":\"echo\",\"name\":\"Echo\",\"description\":\"Echoes.\",\"tags\":[\"echo\"]}],\"signatures\":[{\"protected\":\"eyJhbGciOiJFUzI1NiIsImprdSI6bnVsbCwia2lkIjoicHktZWMiLCJ0eXAiOiJKT1NFIn0\",\"signature\":\"zkfAc99ZoiKaZd4C27_zhcAFGEMDsII0luuOQgIdWQZ3Yi8RYf-uMplajzgCU3pvR6aogBvy5ESlGLAVe7j2cQ\"},{\"protected\":\"eyJhbGciOiJSUzI1NiIsImprdSI6Imh0dHBzOi8vZXhhbXBsZS5jb20vandrcy5qc29uIiwia2lkIjoicHktcnNhIiwidHlwIjoiSk9TRSJ9\",\"signature\":\"gGeAzeF9rx8_ImmwFVWvikCPN6qzlCwa71MVwStMNgoNVe_JmIdmU6mJsKPYeC8piUx9iV-M1CYxftN1zZ9SvfFptGPRDbg4hB93NeQ3NXEl4cWLKIkIE0kScCm7-vGicuJNmth5RE_TUDGDvb-DPvP_R8b--4TrOP0bc2Tq9KeJzDTMIeDoq9YIUrqrL8vxjZlkh6N9ouZ7IXTRth3sniaXAHEKQFPQfuY8LYmrYczIfTHNLTdYDPlOEslX-JOmefyxWW38ZSijYmuIfYzUWv9X8VbIB1KCZkFSwDdbymDFY2MbWer81W6SGvpnIJxrYYABiqq50XH7gJU0EuEkww\"}]}";
+    }
+}

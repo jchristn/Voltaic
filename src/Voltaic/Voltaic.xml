@@ -4,6 +4,75 @@
         <name>Voltaic</name>
     </assembly>
     <members>
+        <member name="T:Voltaic.A2A.A2AAgent">
+            <summary>
+            One agent an <see cref="T:Voltaic.A2A.A2AEndpoint"/> serves: its card, its handler, and where its state is kept. Configure it before
+            it is served; the properties are not synchronized against calls in progress.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AAgent.#ctor(System.String,Voltaic.A2A.AgentCard,Voltaic.A2A.IA2AAgentHandler,Voltaic.A2A.IA2ATaskStore,Voltaic.A2A.IA2APushConfigStore)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2AAgent"/> class.
+            </summary>
+            <param name="id">The agent's ID, unique among the agents of one endpoint. An empty string suits an endpoint with one agent. Must not be null.</param>
+            <param name="card">The public Agent Card. Must not be null. Voltaic serves it as given and never derives a URL from a request, so its interfaces must carry the public URLs.</param>
+            <param name="handler">The agent handler. Null (the default) means messages fail with <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> until <see cref="P:Voltaic.A2A.A2AAgent.Handler"/> is set.</param>
+            <param name="taskStore">The task store. Null (the default) uses a new <see cref="T:Voltaic.A2A.InMemoryA2ATaskStore"/>. Agents may share a store that reads <see cref="P:Voltaic.A2A.A2ACallContext.AgentId"/>.</param>
+            <param name="pushConfigStore">The push notification configuration store. Null (the default) uses a new <see cref="T:Voltaic.A2A.InMemoryA2APushConfigStore"/>.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="id"/> or <paramref name="card"/> is null.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgent.Id">
+            <summary>
+            Gets the agent's ID. Tasks, subscriptions, and deliveries are kept apart by it.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgent.Card">
+            <summary>
+            Gets or sets the public Agent Card. Its capabilities also decide what the endpoint allows (streaming, push
+            notifications, the extended card).
+            </summary>
+            <exception cref="T:System.ArgumentNullException">Thrown when set to null.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgent.ExtendedCard">
+            <summary>
+            Gets or sets the extended Agent Card, returned when <see cref="P:Voltaic.A2A.A2AAgent.Card"/> advertises
+            <c>capabilities.extendedAgentCard</c>. Default is null. <see cref="P:Voltaic.A2A.A2AAgent.ExtendedCardSelector"/> takes precedence.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgent.ExtendedCardSelector">
+            <summary>
+            Gets or sets a function that chooses the extended Agent Card for a caller. When it returns null the caller gets
+            <see cref="F:Voltaic.A2A.A2AErrorCode.ExtendedAgentCardNotConfigured"/>. Default is null, which uses <see cref="P:Voltaic.A2A.A2AAgent.ExtendedCard"/>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgent.Handler">
+            <summary>
+            Gets or sets the handler that processes messages. Default is null. Requests in progress keep the handler they
+            started with.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgent.TaskStore">
+            <summary>
+            Gets or sets the task store. Never null; setting null restores a new <see cref="T:Voltaic.A2A.InMemoryA2ATaskStore"/>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgent.PushConfigStore">
+            <summary>
+            Gets or sets the store for push notification configurations. Never null; setting null restores a new
+            <see cref="T:Voltaic.A2A.InMemoryA2APushConfigStore"/>.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2AAgentCall">
+            <summary>
+            One call after its agent was resolved. The context names the resolved agent.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AAgentCall.TaskKey(System.String)">
+            <summary>
+            The key of a task in this process: task IDs are unique per agent, not per endpoint. Agent IDs may hold any
+            character, so the ID's length keeps two different pairs from giving the same key.
+            </summary>
+        </member>
         <member name="T:Voltaic.A2A.A2AAgentEventQueue">
             <summary>
             An unbounded, single-use queue of agent events (<see cref="T:Voltaic.A2A.StreamResponse"/>) between an
@@ -33,31 +102,130 @@
             <param name="token">Cancellation token for the enumeration.</param>
             <returns>The queued events, in the order they were written.</returns>
         </member>
+        <member name="T:Voltaic.A2A.A2AAgentNotFoundException">
+            <summary>
+            The call names an agent that does not exist, or that the resolver does not show to the caller. HTTP hosts answer 404
+            and gRPC answers NOT_FOUND.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2AAgentRegistry">
+            <summary>
+            Finds agents by <see cref="P:Voltaic.A2A.A2ACallContext.AgentId"/>. Agents may be added and removed while the endpoint serves
+            requests. IDs are compared exactly, including case. Thread-safe.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AAgentRegistry.Agents">
+            <summary>
+            Gets the registered agents, ordered by ID. The list is a copy.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AAgentRegistry.Add(Voltaic.A2A.A2AAgent)">
+            <summary>
+            Adds an agent. An agent with an empty ID answers calls that name no agent.
+            </summary>
+            <param name="agent">The agent. Must not be null.</param>
+            <returns>This registry, so calls can be chained.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="agent"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when an agent with the same ID is already registered.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AAgentRegistry.Remove(System.String)">
+            <summary>
+            Removes an agent. New calls to it get "not found"; calls in progress finish.
+            </summary>
+            <param name="id">The agent's ID. Must not be null.</param>
+            <returns>True when the agent was registered.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="id"/> is null.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AAgentRegistry.ResolveAsync(Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Returns the agent whose ID is <see cref="P:Voltaic.A2A.A2ACallContext.AgentId"/>, or null.
+            </summary>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the request (not observed; the lookup is synchronous).</param>
+            <returns>The agent, or null.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="context"/> is null.</exception>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACachedKeySet">
+            <summary>
+            The key set of one URL in <see cref="T:Voltaic.A2A.A2AJwksCardKeyResolver"/>. Guarded by <see cref="P:Voltaic.A2A.A2ACachedKeySet.Gate"/>.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACallContext">
+            <summary>
+            Describes who is making an A2A call and how: the authenticated caller, the agent and tenant it addresses, and the
+            binding it arrived on. The endpoint passes it to the agent resolver, to every task store and push configuration store
+            operation, and to the agent handler (<see cref="P:Voltaic.A2A.A2ARequestContext.Call"/>). Immutable and thread-safe, as long as
+            <see cref="P:Voltaic.A2A.A2ACallContext.Caller"/> is not changed.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.Host">
+            <summary>
+            Gets the context of a call the hosting application makes for itself. <see cref="P:Voltaic.A2A.A2ACallContext.IsHost"/> is true, so stores do not
+            hide any tenant's or principal's tasks from it. It is used for in-process calls made without a context.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.Caller">
+            <summary>
+            Gets the caller the host authenticated. Null when the call was not authenticated.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.Principal">
+            <summary>
+            Gets the authenticated principal, taken from <see cref="P:Voltaic.A2A.A2ACallContext.Caller"/>. Null when there is none.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.Tenant">
+            <summary>
+            Gets the tenant the client named, from the request path or its <c>tenant</c> field. The client chooses this value:
+            it selects what the call is about and proves nothing about who is calling, so check it against
+            <see cref="P:Voltaic.A2A.A2ACallContext.Caller"/> before trusting it. Default is an empty string, which means no tenant; never null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.AgentId">
+            <summary>
+            Gets the ID of the agent the call addresses. Before the agent is resolved this is the ID the host or the request path
+            supplied; afterwards it is <see cref="P:Voltaic.A2A.A2AAgent.Id"/>. Default is an empty string; never null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.Binding">
+            <summary>
+            Gets the binding the call arrived on: <c>jsonrpc</c>, <c>http+json</c>, <c>grpc</c>, or <c>in-process</c> (the
+            default).
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.ProtocolVersion">
+            <summary>
+            Gets the A2A protocol version the call is served as. Default is <see cref="F:Voltaic.A2A.A2AProtocol.ProtocolVersion"/>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.Headers">
+            <summary>
+            Gets the request headers (gRPC metadata on gRPC), with case-insensitive names. They include credentials such as
+            <c>Authorization</c>, so do not log them. Empty for in-process calls; never null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACallContext.IsHost">
+            <summary>
+            Gets whether the hosting application makes this call for itself rather than for a client. A store that separates
+            callers should show such a call every task. Only <see cref="P:Voltaic.A2A.A2ACallContext.Host"/> has it set; requests never do.
+            </summary>
+        </member>
         <member name="T:Voltaic.A2A.A2ACallerContext">
             <summary>
-            Internal, request-scoped bridge that carries the authenticated caller's
-            <see cref="T:Voltaic.Core.AuthenticationResult"/> from a server's authentication site to the point where the
-            <see cref="T:Voltaic.A2A.A2ARequestContext"/> handed to the agent handler is constructed.
-            <para>
-            The A2A gRPC server delegates to the A2A HTTP endpoint's public methods, so the authenticated
-            identity cannot be threaded through as a parameter without changing that public surface. This
-            <see cref="T:System.Threading.AsyncLocal`1"/> flows the caller along the shared asynchronous request flow instead;
-            the constructed <see cref="T:Voltaic.A2A.A2ARequestContext"/> copies the identity onto itself so it survives
-            into the background handler task and the streaming loop, where the ambient scope no longer applies.
-            </para>
+            The call an agent handler is working for, ambient while it runs. An in-process operation the handler starts without a
+            context acts for that caller, so a handler cannot reach another caller's tasks by accident.
             </summary>
         </member>
-        <member name="P:Voltaic.A2A.A2ACallerContext.Current">
-            <summary>Gets the authenticated caller for the current request flow, or null when unauthenticated.</summary>
-        </member>
-        <member name="M:Voltaic.A2A.A2ACallerContext.Push(Voltaic.Core.AuthenticationResult)">
+        <member name="M:Voltaic.A2A.A2ACallerContext.Set(Voltaic.A2A.A2AEndpoint,Voltaic.A2A.A2ACallContext)">
             <summary>
-            Makes the supplied authenticated caller ambient for the current asynchronous flow and returns a
-            token that restores the prior value when disposed. Pushing null is a safe no-op-then-restore for
-            unauthenticated request paths.
+            Makes a call ambient for the rest of the calling asynchronous method. It ends with that method.
             </summary>
-            <param name="caller">The authenticated caller, or null.</param>
-            <returns>An <see cref="T:System.IDisposable"/> that restores the previously ambient value when disposed.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACallerContext.CurrentFor(Voltaic.A2A.A2AEndpoint)">
+            <summary>
+            The ambient call as another operation on an endpoint sees it, or null when there is none. Agent IDs and tenants mean
+            nothing on a different endpoint, so only the caller is carried over there.
+            </summary>
         </member>
         <member name="T:Voltaic.A2A.A2ACardCaching">
             <summary>
@@ -84,6 +252,320 @@
             Whether an <c>If-None-Match</c> value (a list of tags, or <c>*</c>) names the tag. Uses the weak comparison
             RFC 9110 requires here.
             </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardCanonicalizer">
+            <summary>
+            Produces the bytes an Agent Card signature covers (A2A v1.0 section 8.4.1): the card without <c>signatures</c>, with the
+            field presence rules of section 5.7 applied, in the canonical JSON form of RFC 8785. Thread-safe (stateless).
+            </summary>
+            <remarks>
+            Required fields are always there, with their default when the card leaves them out. <c>optional</c> fields are there when
+            the card sets them, even to a default. Other fields are left out when they have their default value. Fields the A2A
+            specification does not define, and the free-form <c>params</c> of an extension, are kept as they are, because the signer
+            may have covered them.
+            </remarks>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardCanonicalizer.Canonicalize(Voltaic.A2A.AgentCard)">
+            <summary>
+            Canonicalizes a card as Voltaic serializes it.
+            </summary>
+            <param name="card">The card. Must not be null. A card that was received and parsed has lost the fields Voltaic does not know; use <see cref="M:Voltaic.A2A.A2ACardCanonicalizer.Canonicalize(System.String)"/> with the received JSON to verify one.</param>
+            <returns>The canonical form as UTF-8 bytes.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="card"/> is null.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the card has no canonical form (see <see cref="T:Voltaic.Core.JsonCanonicalizer"/>).</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardCanonicalizer.Canonicalize(System.String)">
+            <summary>
+            Canonicalizes a card's JSON.
+            </summary>
+            <param name="cardJson">The JSON of the card as it was received. Must not be null.</param>
+            <returns>The canonical form as UTF-8 bytes.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="cardJson"/> is null.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the text is not a JSON object or has no canonical form (see <see cref="T:Voltaic.Core.JsonCanonicalizer"/>).</exception>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardFetchResult">
+            <summary>
+            An Agent Card as <see cref="M:Voltaic.A2A.A2ACardResolver.FetchAgentCardAsync(System.String,Voltaic.A2A.A2ACardFetchResult,System.Threading.CancellationToken)"/> got it. Pass it to the next fetch to save the download
+            when nothing changed. Immutable, as long as <see cref="P:Voltaic.A2A.A2ACardFetchResult.Card"/> is not changed.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardFetchResult.#ctor(Voltaic.A2A.AgentCard,System.String,System.String,System.Nullable{System.DateTimeOffset},System.Boolean)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2ACardFetchResult"/> class, for example from a cache on disk.
+            </summary>
+            <param name="card">The parsed card. Must not be null.</param>
+            <param name="json">The JSON as it was received. Must not be null.</param>
+            <param name="etag">The <c>ETag</c> header, or null.</param>
+            <param name="expiresAt">When the card should be asked for again, or null when the server did not say.</param>
+            <param name="isNotModified">Whether the server confirmed an earlier result. Default is false.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="card"/> or <paramref name="json"/> is null.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardFetchResult.Card">
+            <summary>
+            Gets the parsed card.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardFetchResult.Json">
+            <summary>
+            Gets the JSON as it was received. Verify signatures against this: parsing drops fields Voltaic does not know.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardFetchResult.ETag">
+            <summary>
+            Gets the <c>ETag</c> the server sent, or null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardFetchResult.ExpiresAt">
+            <summary>
+            Gets until when the card may be used without asking again, from <c>Cache-Control</c> or <c>Expires</c>. Null when the
+            server did not say. In the past when the server asks for a check every time.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardFetchResult.IsNotModified">
+            <summary>
+            Gets whether the server answered that the card has not changed since the previous result. <see cref="P:Voltaic.A2A.A2ACardFetchResult.Card"/> and
+            <see cref="P:Voltaic.A2A.A2ACardFetchResult.Json"/> are then the previous ones.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardField">
+            <summary>
+            What <c>a2a.proto</c> says about one field of an Agent Card: how its value is shaped, and whether a default value is
+            kept (required and <c>optional</c> fields) or left out of the canonical form.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardField.DefaultJson">
+            <summary>
+            The canonical text of the field's default value.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardField.Message">
+            <summary>
+            The message type of the value, or of each item or map value, or null for scalars.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardField.IsCollection">
+            <summary>
+            Whether the field is a list or a map.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardField.Of(System.String)">
+            <summary>
+            The fields of a message by JSON name.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardKeyRequest">
+            <summary>
+            Which key an Agent Card signature says it was made with. Everything here comes from the card, so it is unproven.
+            Immutable.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardKeyRequest.#ctor(System.String,System.String,System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2ACardKeyRequest"/> class.
+            </summary>
+            <param name="keyId">The key ID (<c>kid</c>). Must not be null.</param>
+            <param name="algorithm">The algorithm (<c>alg</c>). Must not be null.</param>
+            <param name="jwksUrl">The key set URL (<c>jku</c>), or null.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keyId"/> or <paramref name="algorithm"/> is null.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardKeyRequest.KeyId">
+            <summary>
+            Gets the key ID.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardKeyRequest.Algorithm">
+            <summary>
+            Gets the algorithm, one the verifier allows.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardKeyRequest.JwksUrl">
+            <summary>
+            Gets the URL of the key set, or null when the signature names none.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardSignatureResult">
+            <summary>
+            How the check of one Agent Card signature went. Immutable.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSignatureResult.Index">
+            <summary>
+            Gets the position of the signature in the card's <c>signatures</c>, starting at 0.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSignatureResult.IsValid">
+            <summary>
+            Gets whether the signature is valid.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSignatureResult.KeyId">
+            <summary>
+            Gets the key ID the signature names, or null when it names none. Proven only when <see cref="P:Voltaic.A2A.A2ACardSignatureResult.IsValid"/> is true.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSignatureResult.Algorithm">
+            <summary>
+            Gets the algorithm the signature names, or null when it names none.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSignatureResult.JwksUrl">
+            <summary>
+            Gets the key set URL the signature names, or null when it names none.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSignatureResult.Error">
+            <summary>
+            Gets why the signature was refused, or null when it is valid. The text is for logs and may change.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardSigner">
+            <summary>
+            Signs Agent Cards (A2A v1.0 section 8.4). Create one from a key, or from a function that signs bytes when the key stays
+            in a hardware module or a key service. The signer does not own the key and never exports its private part. As
+            thread-safe as the key or function it uses.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardSigner.#ctor(System.String,System.String,System.Func{System.ReadOnlyMemory{System.Byte},System.Threading.CancellationToken,System.Threading.Tasks.Task{System.Byte[]}},System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2ACardSigner"/> class that signs through a function.
+            </summary>
+            <param name="keyId">The key ID (<c>kid</c>) verifiers look the key up by. Must not be null or empty.</param>
+            <param name="algorithm">One of <see cref="T:Voltaic.A2A.A2ASignatureAlgorithms"/>.</param>
+            <param name="sign">Signs the bytes it is given (it does its own hashing) and returns the signature. ECDSA signatures must be in the fixed-length <c>r || s</c> form that JWS uses, not DER. Must not be null.</param>
+            <param name="jwksUrl">The <c>https</c> URL of the key set that holds the public key (<c>jku</c>). Null (the default) leaves it out.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keyId"/> is null or empty, or <paramref name="sign"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when <paramref name="algorithm"/> is not supported or <paramref name="jwksUrl"/> is not an https URL.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSigner.KeyId">
+            <summary>
+            Gets the key ID.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSigner.Algorithm">
+            <summary>
+            Gets the algorithm.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardSigner.JwksUrl">
+            <summary>
+            Gets the URL of the key set, or null.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardSigner.FromEcdsa(System.String,System.Security.Cryptography.ECDsa,System.String)">
+            <summary>
+            Creates a signer for an ECDSA key. The curve decides the algorithm: ES256, ES384, or ES512.
+            </summary>
+            <param name="keyId">The key ID. Must not be null or empty.</param>
+            <param name="key">The private key, on curve P-256, P-384, or P-521. Must not be null, and must not be disposed while the signer is used.</param>
+            <param name="jwksUrl">The <c>https</c> URL of the key set that holds the public key. Null (the default) leaves it out.</param>
+            <returns>The signer.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keyId"/> is null or empty, or <paramref name="key"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when the key uses another curve or <paramref name="jwksUrl"/> is not an https URL.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardSigner.FromRsa(System.String,System.Security.Cryptography.RSA,System.String,System.String)">
+            <summary>
+            Creates a signer for an RSA key.
+            </summary>
+            <param name="keyId">The key ID. Must not be null or empty.</param>
+            <param name="key">The private key, of at least 2048 bits. Must not be null, and must not be disposed while the signer is used.</param>
+            <param name="algorithm"><see cref="F:Voltaic.A2A.A2ASignatureAlgorithms.PS256"/> (the default) or <see cref="F:Voltaic.A2A.A2ASignatureAlgorithms.RS256"/>.</param>
+            <param name="jwksUrl">The <c>https</c> URL of the key set that holds the public key. Null (the default) leaves it out.</param>
+            <returns>The signer.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keyId"/> is null or empty, or <paramref name="key"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when the key is smaller than 2048 bits, the algorithm is not an RSA one, or <paramref name="jwksUrl"/> is not an https URL.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardSigner.SignAsync(Voltaic.A2A.AgentCard,System.Threading.CancellationToken)">
+            <summary>
+            Signs a card and adds the signature to <see cref="P:Voltaic.A2A.AgentCard.Signatures"/>, after the ones that are there. Sign with
+            two keys to overlap them while you rotate. Any later change to the card, other than another signature, makes the
+            signature invalid.
+            </summary>
+            <param name="card">The finished card. Must not be null.</param>
+            <param name="token">Cancellation token, passed to the signing function.</param>
+            <returns>A task that completes when the signature was added.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="card"/> is null.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the card has no canonical form.</exception>
+            <exception cref="T:System.Security.Cryptography.CryptographicException">Thrown when signing fails.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardSigner.CreateSignatureAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Creates a signature for a card in JSON form without changing it.
+            </summary>
+            <param name="cardJson">The JSON of the card. Must not be null.</param>
+            <param name="token">Cancellation token, passed to the signing function.</param>
+            <returns>The signature, to be added to the card's <c>signatures</c>.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="cardJson"/> is null.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the text is not a JSON object or has no canonical form.</exception>
+            <exception cref="T:System.Security.Cryptography.CryptographicException">Thrown when signing fails.</exception>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardVerificationResult">
+            <summary>
+            The result of verifying an Agent Card. Immutable.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardVerificationResult.IsValid">
+            <summary>
+            Gets whether at least one signature is valid, made with a key the resolver trusts.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardVerificationResult.ValidSignature">
+            <summary>
+            Gets the first valid signature, or null when there is none.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardVerificationResult.Signatures">
+            <summary>
+            Gets the result of each signature that was checked, in the card's order.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardVerificationResult.Error">
+            <summary>
+            Gets why the card is not verified, or null when it is. <see cref="P:Voltaic.A2A.A2ACardVerificationResult.Signatures"/> has the detail.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ACardVerifier">
+            <summary>
+            Verifies Agent Card signatures (A2A v1.0 section 8.4.3). A card is verified when at least one signature is valid with a
+            key from the resolver. Keys inside the card are never used. Thread-safe once configured.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardVerifier.#ctor(Voltaic.A2A.IA2ACardKeyResolver)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2ACardVerifier"/> class.
+            </summary>
+            <param name="resolver">Finds the trusted key for a signature. Must not be null.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="resolver"/> is null.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardVerifier.AllowedAlgorithms">
+            <summary>
+            Gets or sets the algorithms that are accepted. Default is <see cref="P:Voltaic.A2A.A2ASignatureAlgorithms.All"/>. Unsigned
+            (<c>none</c>) and shared-secret algorithms cannot be allowed.
+            </summary>
+            <exception cref="T:System.ArgumentNullException">Thrown when set to null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when a value is not in <see cref="P:Voltaic.A2A.A2ASignatureAlgorithms.All"/>.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardVerifier.VerifyAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Verifies a card from the JSON that was received, for example <see cref="P:Voltaic.A2A.A2ACardFetchResult.Json"/>. At most 16
+            signatures are checked.
+            </summary>
+            <param name="cardJson">The JSON of the card. Must not be null.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The result. A card that is not valid JSON, has no signatures, or fails every check is reported here, not thrown.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="cardJson"/> is null.</exception>
+            <exception cref="T:System.OperationCanceledException">Thrown when <paramref name="token"/> is canceled.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardVerifier.VerifyAsync(Voltaic.A2A.AgentCard,System.Threading.CancellationToken)">
+            <summary>
+            Verifies a card object. Use this for cards your application made; a card that was received and parsed has lost any
+            field Voltaic does not know, and a signature that covers one does not match any more. Verify those with
+            <see cref="M:Voltaic.A2A.A2ACardVerifier.VerifyAsync(System.String,System.Threading.CancellationToken)"/>.
+            </summary>
+            <param name="card">The card. Must not be null.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The result.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="card"/> is null.</exception>
+            <exception cref="T:System.OperationCanceledException">Thrown when <paramref name="token"/> is canceled.</exception>
         </member>
         <member name="T:Voltaic.A2A.A2ACardResolver">
             <summary>
@@ -115,6 +597,29 @@
             <exception cref="T:System.Net.Http.HttpRequestException">Thrown when the HTTP request fails or the server returns a non-success status code.</exception>
             <exception cref="T:System.OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
             <exception cref="T:System.ObjectDisposedException">Thrown when the resolver has been disposed and it owns its <see cref="T:System.Net.Http.HttpClient"/>.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2ACardResolver.MaxResponseSize">
+            <summary>
+            Gets or sets the largest card <see cref="M:Voltaic.A2A.A2ACardResolver.FetchAgentCardAsync(System.String,Voltaic.A2A.A2ACardFetchResult,System.Threading.CancellationToken)"/> reads, in bytes. Default is 1 MiB (1048576 bytes).
+            Minimum is 1024.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 1024.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ACardResolver.FetchAgentCardAsync(System.String,Voltaic.A2A.A2ACardFetchResult,System.Threading.CancellationToken)">
+            <summary>
+            Fetches the public Agent Card from <paramref name="baseUrl"/> followed by <see cref="F:Voltaic.A2A.A2AProtocol.AgentCardPath"/>, and
+            returns it with the JSON that was received, its <c>ETag</c>, and its expiry. With a previous result the request is
+            conditional, and an unchanged card is not sent again.
+            </summary>
+            <param name="baseUrl">The agent's base URL, for example <c>https://agents.example.com</c>. A trailing slash is ignored. Must not be null, empty, or whitespace.</param>
+            <param name="previous">The result of an earlier fetch of the same URL. Null (the default) always downloads the card.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The card. Never null.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="baseUrl"/> is null, empty, or whitespace.</exception>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidAgentResponse"/> when the response body is empty or not an Agent Card.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the response body is not valid JSON.</exception>
+            <exception cref="T:System.Net.Http.HttpRequestException">Thrown when the HTTP request fails, the server returns an error status, or the card is larger than <see cref="P:Voltaic.A2A.A2ACardResolver.MaxResponseSize"/>.</exception>
+            <exception cref="T:System.OperationCanceledException">Thrown when <paramref name="token"/> is canceled.</exception>
         </member>
         <member name="M:Voltaic.A2A.A2ACardResolver.Dispose">
             <summary>
@@ -488,6 +993,430 @@
             Calling this more than once has no effect.
             </summary>
         </member>
+        <member name="T:Voltaic.A2A.A2AEndpoint">
+            <summary>
+            Serves one or more A2A v1.0 agents without doing any networking, so that they can live in any web server: ASP.NET Core,
+            Watson, a serverless function, or a test with no socket. Pass each HTTP request to <see cref="M:Voltaic.A2A.A2AEndpoint.HandleAsync(Voltaic.A2A.A2AEndpointRequest,System.Threading.CancellationToken)"/> and write
+            the answer. It serves the Agent Cards, the JSON-RPC binding, the HTTP+JSON binding, and their event streams.
+            <see cref="T:Voltaic.A2A.A2AHttpServer"/> and <see cref="T:Voltaic.A2A.A2AGrpcServer"/> are hosts built on this class, and can share an instance.
+            </summary>
+            <remarks>
+            <para>
+            The host is responsible for TLS, authentication, CORS, and browser origin checks, and must do them before it calls the
+            endpoint. Serve the public Agent Card without authentication (see <see cref="M:Voltaic.A2A.A2AEndpoint.IsPublicCardRequest(System.String,System.String)"/>).
+            </para>
+            <para>
+            The operation methods (for example <see cref="M:Voltaic.A2A.A2AEndpoint.GetTaskAsync(Voltaic.A2A.GetTaskRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)"/>) are the ones the bindings call and can be used in-process.
+            Without an <see cref="T:Voltaic.A2A.A2ACallContext"/> they act for the hosting application and can see every caller's tasks, except
+            when an agent handler calls them: then they act for the caller the handler is working for.
+            </para>
+            <para>
+            Subscribers must be connected to the process that runs their task: events are not shared between processes. Configure
+            the properties before the first request. Requests are handled concurrently. <see cref="M:Voltaic.A2A.A2AEndpoint.Dispose"/> cancels running
+            handlers and push deliveries.
+            </para>
+            </remarks>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.#ctor(Voltaic.A2A.A2AAgent)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2AEndpoint"/> class that serves one agent.
+            </summary>
+            <param name="agent">The agent. Must not be null.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="agent"/> is null.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.#ctor(Voltaic.A2A.IA2AAgentResolver)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2AEndpoint"/> class that serves the agents a resolver finds, for
+            example an <see cref="T:Voltaic.A2A.A2AAgentRegistry"/>.
+            </summary>
+            <param name="resolver">The resolver. Must not be null.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="resolver"/> is null.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.RpcPath">
+            <summary>
+            Gets or sets the path of the JSON-RPC binding, below the path the endpoint is mounted at. Default is <c>/a2a</c>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.AgentsPath">
+            <summary>
+            Gets or sets a path below which every agent has its own base path. With <c>/agents</c>, the request
+            <c>/agents/billing/a2a</c> is the JSON-RPC binding of the agent with the ID <c>billing</c>, and
+            <c>/agents/billing/.well-known/agent-card.json</c> is its card. Default is null: paths name no agent, and the
+            resolver gets the ID the host put in <see cref="P:Voltaic.A2A.A2AEndpointRequest.AgentId"/>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.RequireVersionHeader">
+            <summary>
+            Gets or sets whether a request must say which A2A protocol version it uses. When false (the default), a request
+            without one is served as <c>1.0</c>. When true, it is refused with <see cref="F:Voltaic.A2A.A2AErrorCode.VersionNotSupported"/>,
+            which is what the specification asks for. A version that is not in <see cref="P:Voltaic.A2A.A2AProtocol.SupportedVersions"/> is
+            refused either way. The public Agent Card never needs one.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.DeduplicateMessages">
+            <summary>
+            Gets or sets whether a message with an ID the same caller already sent is recognized as a repeat. Default is false:
+            every message runs the agent. The task store must support it (<see cref="M:Voltaic.A2A.IA2ATaskStore.ClaimMessageAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)"/>);
+            <see cref="T:Voltaic.A2A.InMemoryA2ATaskStore"/> does. Messages without an ID are never repeats.
+            </summary>
+            <remarks>
+            A repeated <c>SendMessage</c> returns the task of the first one as it is now, and a repeated
+            <c>SendStreamingMessage</c> returns that task and then its remaining events. A repeat that arrives before the first
+            message has saved its task waits for it. When the first message failed before it saved anything, the repeat runs.
+            When the agent answered the first message without creating a task, there is nothing to return, and the repeat fails
+            with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/>.
+            </remarks>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.MaxRequestBodySize">
+            <summary>
+            Gets or sets the maximum size in bytes of one request body. A larger body gets HTTP 413. Files sent inline count
+            after base64 encoding. Default is 16 MiB (16777216 bytes). Minimum is 4096 bytes.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 4096.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.AgentCardMaxAge">
+            <summary>
+            Gets or sets how long a client may reuse a public Agent Card before it asks again, sent as
+            <c>Cache-Control: public, max-age</c>. <see cref="F:System.TimeSpan.Zero"/> sends <c>no-cache</c>. Default is 5 minutes.
+            Minimum is zero, maximum is 365 days.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.PushNotificationAddressPolicy">
+            <summary>
+            Gets or sets which addresses push notifications may be sent to. The default policy allows public addresses only.
+            Not used while <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationUrlValidator"/> is set. Setting null restores the default policy.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.PushNotificationUrlValidator">
+            <summary>
+            Gets or sets a validator that replaces <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationAddressPolicy"/>: when set, it alone decides
+            whether a webhook URL is accepted, and connections are not checked again. Default is null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.PushNotificationRequestHook">
+            <summary>
+            Gets or sets a hook that runs before each attempt to send a push notification, after Voltaic has set its own
+            headers, for example to sign the request. It may add headers. An exception fails that attempt only, and the next one
+            calls the hook again. The token is canceled after <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationTimeoutMs"/>. Default is null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.PushNotificationTimeoutMs">
+            <summary>
+            Gets or sets the timeout for each push notification request, in milliseconds. Default is 10000. Minimum 1000,
+            maximum 300000.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is outside 1000 to 300000.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpoint.PushNotificationMaxAttempts">
+            <summary>
+            Gets or sets how many times a push notification is attempted before it is dropped, with exponential backoff starting
+            at 500 milliseconds. Default is 3. Minimum 1, maximum 10.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is outside 1 to 10.</exception>
+        </member>
+        <member name="E:Voltaic.A2A.A2AEndpoint.PushNotificationAttempted">
+            <summary>
+            Occurs after each attempt to deliver a push notification. Handlers run on the delivery's own task, so a slow one
+            delays later notifications to the same webhook. Exceptions they throw are ignored.
+            </summary>
+        </member>
+        <member name="E:Voltaic.A2A.A2AEndpoint.Log">
+            <summary>
+            Occurs when the endpoint logs a diagnostic message, such as a request error or an ignored event.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.IsPublicCardRequest(System.String,System.String)">
+            <summary>
+            Returns whether a request is for a public Agent Card, which clients fetch before they can authenticate. Every other
+            request should be authenticated when the host requires it.
+            </summary>
+            <param name="method">The HTTP method, in upper case.</param>
+            <param name="path">The request path below the path the endpoint is mounted at.</param>
+            <returns>True for a <c>GET</c> of a public Agent Card.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.Dispose">
+            <summary>
+            Cancels running handlers and pending push deliveries, and releases the endpoint. Requests that arrive later fail.
+            Safe to call more than once.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.HandleAsync(Voltaic.A2A.A2AEndpointRequest,System.Threading.CancellationToken)">
+            <summary>
+            Handles one HTTP request: an Agent Card, the JSON-RPC binding at <see cref="P:Voltaic.A2A.A2AEndpoint.RpcPath"/>, or an HTTP+JSON route. Errors
+            become responses, so it throws only when the request itself is unusable or canceled.
+            </summary>
+            <param name="request">The request. Must not be null.</param>
+            <param name="token">Cancellation token that signals that the client disconnected. A streaming send and a send with <c>returnImmediately</c> keep running after it; other handlers are canceled.</param>
+            <returns>The response. The host must write it and dispose it.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when <see cref="P:Voltaic.A2A.A2AEndpointRequest.Caller"/> is a failed authentication.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+            <exception cref="T:System.OperationCanceledException">Thrown when <paramref name="token"/> is canceled.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.RouteOf(System.String,System.String)">
+            <summary>
+            The route template of a request for telemetry, never the raw path, which carries task IDs.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.SendMessageAsync(Voltaic.A2A.SendMessageRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>SendMessage</c>: resolves or creates the task, runs the agent handler, applies its events to the task
+            store, and returns the resulting task or message. With <c>configuration.returnImmediately</c> the task is saved as
+            submitted and returned at once while the handler runs in the background.
+            </summary>
+            <param name="request">The request. Must contain a message. Its message gets its <c>taskId</c> and <c>contextId</c> filled in.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The response, carrying either a task or a message.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the request or message is missing or the push notification URL is not allowed, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the message references a task that does not exist or that the caller may not see, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal, <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when a push notification configuration is supplied but the Agent Card does not advertise push notifications, <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> when the agent has no handler, <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidAgentResponse"/> when the handler produces no events, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.GetTaskAsync(Voltaic.A2A.GetTaskRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>GetTask</c>: returns a stored task, with history trimmed to <c>historyLength</c> when set.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The task.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing or <c>historyLength</c> is negative, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the task does not exist or the caller may not see it, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.ListTasksAsync(Voltaic.A2A.ListTasksRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>ListTasks</c> by delegating to the agent's task store.
+            </summary>
+            <param name="request">The request. Null is treated as an empty request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>One page of the tasks the caller may see.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown by the store, for example with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> for an invalid page token, or with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.CancelTaskAsync(Voltaic.A2A.CancelTaskRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>CancelTask</c>: calls <see cref="M:Voltaic.A2A.IA2AAgentHandler.CancelAsync(Voltaic.A2A.A2ARequestContext,Voltaic.A2A.A2AAgentEventQueue,System.Threading.CancellationToken)"/>, applies its events, and returns the
+            updated task.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The task after cancellation.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the task does not exist or the caller may not see it, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotCancelable"/> when the task is terminal, <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> when the agent has no handler, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.CreateTaskPushNotificationConfigAsync(Voltaic.A2A.CreateTaskPushNotificationConfigRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>CreateTaskPushNotificationConfig</c>: stores a push notification configuration for a task, replacing any
+            with the same configuration ID. The ID is the request's, the config's, or a new one.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The stored configuration.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when the Agent Card does not advertise push notifications, <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the task ID is missing or the webhook URL is missing or not allowed (see <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationAddressPolicy"/>), <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the task does not exist or the caller may not see it, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.GetTaskPushNotificationConfigAsync(Voltaic.A2A.GetTaskPushNotificationConfigRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>GetTaskPushNotificationConfig</c>: returns one stored configuration.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The configuration.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when push notifications are not advertised, <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when an ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the task does not exist, the caller may not see it, or it has no configuration with that ID, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.ListTaskPushNotificationConfigAsync(Voltaic.A2A.ListTaskPushNotificationConfigRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>ListTaskPushNotificationConfigs</c>: returns a task's configurations ordered by ID; empty when there are
+            none.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The configurations.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when push notifications are not advertised, <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the task ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the task does not exist or the caller may not see it, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.DeleteTaskPushNotificationConfigAsync(Voltaic.A2A.DeleteTaskPushNotificationConfigRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>DeleteTaskPushNotificationConfig</c>: removes a configuration so no further notifications are sent to it.
+            Removing an unknown configuration of an existing task has no effect.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>A task that completes when the configuration is removed.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when push notifications are not advertised, <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the task ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the task does not exist or the caller may not see it, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.GetExtendedAgentCardAsync(Voltaic.A2A.GetExtendedAgentCardRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>GetExtendedAgentCard</c>: returns the card from <see cref="P:Voltaic.A2A.A2AAgent.ExtendedCardSelector"/> or
+            <see cref="P:Voltaic.A2A.A2AAgent.ExtendedCard"/>.
+            </summary>
+            <param name="request">The request. Null is treated as an empty request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The extended Agent Card.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the Agent Card does not advertise an extended card, <see cref="F:Voltaic.A2A.A2AErrorCode.ExtendedAgentCardNotConfigured"/> when there is none for the caller, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.SendStreamingMessageAsync(Voltaic.A2A.SendMessageRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>SendStreamingMessage</c>: runs the agent handler and yields each event of the task as it is applied to the
+            task store. The stream ends after the event that carries a terminal state, even when another caller caused it or the
+            handler is still running, and otherwise when the handler returns. Interrupted states (input required,
+            authentication required) do not end it.
+            </summary>
+            <remarks>
+            The task outlives the request: when the caller stops reading or cancels <paramref name="token"/>, the handler keeps
+            running until it is done or the endpoint is disposed, and its events are still saved. The caller can return with
+            <see cref="M:Voltaic.A2A.A2AEndpoint.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)"/> or <see cref="M:Voltaic.A2A.A2AEndpoint.GetTaskAsync(Voltaic.A2A.GetTaskRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)"/>. When the handler throws, the error ends the stream
+            and the task is saved as failed.
+            </remarks>
+            <param name="request">The request. Must contain a message.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the stream.</param>
+            <returns>The task's events, in order.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown under the same conditions as <see cref="M:Voltaic.A2A.A2AEndpoint.SendMessageAsync(Voltaic.A2A.SendMessageRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)"/>, and with <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the Agent Card declares <c>capabilities.streaming</c> false.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpoint.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>SubscribeToTask</c>: yields the current task, then every later event for it. The subscription ends after
+            the event that carries a terminal state, when the caller stops enumerating, or when <paramref name="token"/> is
+            canceled. No event is missed or repeated between the current task and the later events, and every subscriber of a
+            task sees the same events in the same order. Only events of this process are seen.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="context">The call. Null acts for the hosting application (see the class remarks).</param>
+            <param name="token">Cancellation token for the stream.</param>
+            <returns>The current task followed by its later events.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the task does not exist or the caller may not see it, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal or the Agent Card declares <c>capabilities.streaming</c> false, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidRequest"/> when there is no such agent.</exception>
+            <exception cref="T:System.ObjectDisposedException">Thrown when the endpoint is disposed.</exception>
+        </member>
+        <member name="T:Voltaic.A2A.A2AEndpointRequest">
+            <summary>
+            One HTTP request for <see cref="M:Voltaic.A2A.A2AEndpoint.HandleAsync(Voltaic.A2A.A2AEndpointRequest,System.Threading.CancellationToken)"/>, filled in by the web server that received it. The host does
+            its own authentication, TLS, CORS, and origin checks first. Not thread-safe.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointRequest.Method">
+            <summary>
+            Gets or sets the HTTP method, in upper case. Default is <c>GET</c>; never null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointRequest.Path">
+            <summary>
+            Gets or sets the request path below the path the endpoint is mounted at, percent-encoded as it arrived and without
+            the query, for example <c>/tasks/42</c>. Default is <c>/</c>; never null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointRequest.Query">
+            <summary>
+            Gets or sets the raw query string, with or without the leading <c>?</c>. Default is an empty string; never null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointRequest.Headers">
+            <summary>
+            Gets the request headers, with case-insensitive names. Join repeated headers with commas. Agent handlers and stores
+            can read them through <see cref="P:Voltaic.A2A.A2ACallContext.Headers"/>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointRequest.Body">
+            <summary>
+            Gets or sets the request body. Default is an empty stream; never null. The endpoint reads it asynchronously and does
+            not dispose it.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointRequest.Caller">
+            <summary>
+            Gets or sets the caller the host authenticated. Null (the default) means the host did not authenticate the request.
+            Refuse a request whose authentication failed before it gets here: the endpoint does not accept a result with
+            <see cref="P:Voltaic.Core.AuthenticationResult.IsAuthenticated"/> false.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointRequest.AgentId">
+            <summary>
+            Gets or sets the ID of the agent the request addresses, when the host's own route names it. Default is an empty
+            string, which leaves it to <see cref="P:Voltaic.A2A.A2AEndpoint.AgentsPath"/> and the resolver; never null.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2AEndpointResponse">
+            <summary>
+            The answer to an <see cref="T:Voltaic.A2A.A2AEndpointRequest"/>, for the host to write: a status, headers, and either a complete
+            <see cref="P:Voltaic.A2A.A2AEndpointResponse.Body"/> or a stream of <see cref="P:Voltaic.A2A.A2AEndpointResponse.Events"/>. Dispose it when done, also when the client disconnects, so that a
+            stream ends. Not thread-safe.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointResponse.StatusCode">
+            <summary>
+            Gets the HTTP status code.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointResponse.Headers">
+            <summary>
+            Gets the response headers, including <c>Content-Type</c> when there is content. <c>Content-Length</c> is left to the
+            host. The host may add its own.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointResponse.Body">
+            <summary>
+            Gets the complete body. Empty when the response has none or is a stream.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AEndpointResponse.Events">
+            <summary>
+            Gets the stream of Server-Sent Events, or null when the response has a <see cref="P:Voltaic.A2A.A2AEndpointResponse.Body"/>. Each item is ready to
+            write; write and flush it at once. It can be enumerated only once. When enumeration throws, the stream failed and the
+            headers are already sent, so close the connection without ending the response normally.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpointResponse.WriteToAsync(System.IO.Stream,System.Threading.CancellationToken)">
+            <summary>
+            Writes the body, or every event as it happens with a flush after each, to a stream such as an ASP.NET Core response
+            body. Set the status and headers first.
+            </summary>
+            <param name="output">The stream to write to. Must not be null.</param>
+            <param name="token">Cancellation token, normally the one that signals that the client disconnected.</param>
+            <returns>A task that completes when everything is written.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="output"/> is null.</exception>
+            <exception cref="T:System.OperationCanceledException">Thrown when <paramref name="token"/> is canceled.</exception>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown when an HTTP+JSON stream failed after it started; abort the connection. Other exceptions from the agent may be thrown in the same way.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEndpointResponse.DisposeAsync">
+            <summary>
+            Ends the stream, if there is one. The task it reports on keeps running. Safe to call more than once.
+            </summary>
+            <returns>A task that completes when the stream's resources are released.</returns>
+        </member>
+        <member name="T:Voltaic.A2A.A2AEventStream">
+            <summary>
+            Turns the events of one task into the Server-Sent Events of a response. Reading starts when the instance is created, so
+            the agent runs in the request's own context and an early error is known before any header is sent.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEventStream.#ctor(System.Collections.Generic.IAsyncEnumerable{Voltaic.A2A.StreamResponse},System.Func{Voltaic.A2A.StreamResponse,System.Object},System.Func{System.Exception,System.Object},System.Action{System.Exception},Voltaic.Core.VoltaicOperation,System.Threading.CancellationToken)">
+            <summary>
+            Starts reading <paramref name="source"/>. With <paramref name="onError"/> an error becomes the last event;
+            without it the error is thrown to the reader. The instance owns <paramref name="operation"/>.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEventStream.#ctor(System.Exception,System.Func{System.Exception,System.Object},System.Action{System.Exception},Voltaic.Core.VoltaicOperation)">
+            <summary>
+            Creates a stream that only reports an error.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AEventStream.WaitForFirstAsync(System.TimeSpan,System.Threading.CancellationToken)">
+            <summary>
+            Waits for the first event or the end of the stream, at most <paramref name="limit"/>, and throws when the stream
+            failed before it.
+            </summary>
+        </member>
         <member name="T:Voltaic.A2A.A2AGrpcClient">
             <summary>
             Direct A2A gRPC client implemented with <see cref="T:System.Net.Http.HttpClient"/> over HTTP/2 and gRPC length-prefixed
@@ -695,9 +1624,14 @@
             <para>
             gRPC calls are <c>POST</c> requests under <c>/lf.a2a.v1.A2AService/</c> and require HTTP/2 (other protocols get
             HTTP 426). When <see cref="P:Voltaic.A2A.A2AGrpcServer.EnableAgentCardEndpoints"/> is true, <c>GET</c> <see cref="F:Voltaic.A2A.A2AProtocol.AgentCardPath"/>
-            and <c>GET</c> <see cref="F:Voltaic.A2A.A2AProtocol.ExtendedAgentCardPath"/> are also served as JSON. Task state, push
-            notification configurations, and handler execution are shared with an internal <see cref="T:Voltaic.A2A.A2AHttpServer"/>
-            (which is never started), so results match the JSON-RPC and HTTP+JSON bindings.
+            and <c>GET</c> <see cref="F:Voltaic.A2A.A2AProtocol.ExtendedAgentCardPath"/> are also served as JSON. An
+            <see cref="T:Voltaic.A2A.A2AEndpoint"/> runs the operations, so results match the JSON-RPC and HTTP+JSON bindings. Share one
+            endpoint with an <see cref="T:Voltaic.A2A.A2AHttpServer"/> to serve the same tasks on all three.
+            </para>
+            <para>
+            The path of a gRPC call is fixed, so it cannot name an agent. With several agents, let the
+            <see cref="T:Voltaic.A2A.IA2AAgentResolver"/> choose by the request's tenant or its metadata
+            (<see cref="P:Voltaic.A2A.A2ACallContext.Headers"/>).
             </para>
             <para>
             Security: requests are gated in order by <see cref="P:Voltaic.A2A.A2AGrpcServer.RestrictToLoopbackClients"/> (on by default for a loopback
@@ -730,6 +1664,24 @@
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="hostname"/> is null, empty, or whitespace, or <paramref name="agentCard"/> is null.</exception>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
         </member>
+        <member name="M:Voltaic.A2A.A2AGrpcServer.#ctor(Voltaic.A2A.A2AEndpoint,System.String,System.Int32)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2AGrpcServer"/> class that serves an endpoint, for example one with
+            several agents, or one that an <see cref="T:Voltaic.A2A.A2AHttpServer"/> serves too. The server does not dispose the endpoint, and
+            tasks keep running when the server stops.
+            </summary>
+            <param name="endpoint">The endpoint. Must not be null.</param>
+            <param name="hostname">The host name or address to listen on, as in the other constructor.</param>
+            <param name="port">The TCP port to listen on. Minimum 0, maximum 65535.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="endpoint"/> is null, or <paramref name="hostname"/> is null, empty, or whitespace.</exception>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.Endpoint">
+            <summary>
+            Gets the endpoint that serves the calls. The operation methods and most settings of this class are the ones of this
+            endpoint.
+            </summary>
+        </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.AgentCard">
             <summary>
             Gets or sets the public Agent Card, served without authentication at <see cref="F:Voltaic.A2A.A2AProtocol.AgentCardPath"/>
@@ -737,6 +1689,7 @@
             whether <see cref="P:Voltaic.A2A.A2AGrpcServer.ExtendedAgentCard"/> is offered.
             </summary>
             <exception cref="T:System.ArgumentNullException">Thrown when set to null.</exception>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.ExtendedAgentCard">
             <summary>
@@ -747,11 +1700,13 @@
             Both <c>GET</c> <see cref="F:Voltaic.A2A.A2AProtocol.ExtendedAgentCardPath"/> and the gRPC <c>GetExtendedAgentCard</c> call
             require <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/> to succeed when one is configured.
             </summary>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.Handler">
             <summary>
             Gets the registered agent handler, or null when none is registered.
             </summary>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler">
             <summary>
@@ -785,21 +1740,21 @@
         </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.PushNotificationUrlValidator">
             <summary>
-            Gets or sets the push notification webhook URL validator. See <see cref="P:Voltaic.A2A.A2AHttpServer.PushNotificationUrlValidator"/>;
-            push notifications are delivered by the task engine this server shares with an internal <see cref="T:Voltaic.A2A.A2AHttpServer"/>.
-            Default is null, which applies the built-in protection against loopback, private, and link-local targets.
+            Gets or sets the push notification webhook URL validator. See
+            <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationUrlValidator"/>. Default is null, which applies
+            <see cref="P:Voltaic.A2A.A2AGrpcServer.PushNotificationAddressPolicy"/>.
             </summary>
         </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.PushNotificationTimeoutMs">
             <summary>
             Gets or sets the timeout for each push notification request, in milliseconds. See
-            <see cref="P:Voltaic.A2A.A2AHttpServer.PushNotificationTimeoutMs"/>. Default is 10000; minimum 1000, maximum 300000.
+            <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationTimeoutMs"/>. Default is 10000; minimum 1000, maximum 300000.
             </summary>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is outside 1000 to 300000.</exception>
         </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.PushNotificationMaxAttempts">
             <summary>
-            Gets or sets how many times a push notification is attempted. See <see cref="P:Voltaic.A2A.A2AHttpServer.PushNotificationMaxAttempts"/>.
+            Gets or sets how many times a push notification is attempted. See <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationMaxAttempts"/>.
             Default is 3; minimum 1, maximum 10.
             </summary>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is outside 1 to 10.</exception>
@@ -807,7 +1762,7 @@
         <member name="P:Voltaic.A2A.A2AGrpcServer.RequireVersionHeader">
             <summary>
             Gets or sets whether a call must say which A2A protocol version it uses, in the <c>a2a-version</c> metadata key.
-            See <see cref="P:Voltaic.A2A.A2AHttpServer.RequireVersionHeader"/>. Default is false, which serves a call without one as
+            See <see cref="P:Voltaic.A2A.A2AEndpoint.RequireVersionHeader"/>. Default is false, which serves a call without one as
             <c>1.0</c>. A refused call ends with <c>FAILED_PRECONDITION</c>, and <c>grpc-status-details-bin</c> names the
             supported versions.
             </summary>
@@ -825,9 +1780,40 @@
         <member name="P:Voltaic.A2A.A2AGrpcServer.AgentCardMaxAge">
             <summary>
             Gets or sets how long a client may reuse the public Agent Card before it asks again. See
-            <see cref="P:Voltaic.A2A.A2AHttpServer.AgentCardMaxAge"/>. Default is 5 minutes. Minimum is zero, maximum is 365 days.
+            <see cref="P:Voltaic.A2A.A2AEndpoint.AgentCardMaxAge"/>. Default is 5 minutes. Minimum is zero, maximum is 365 days.
             </summary>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.PushNotificationAddressPolicy">
+            <summary>
+            Gets or sets which addresses push notifications may be sent to. The default policy allows public addresses only. See
+            <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationAddressPolicy"/>. Setting null restores the default policy.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.PushNotificationRequestHook">
+            <summary>
+            Gets or sets a hook that runs before each attempt to send a push notification, for example to sign it. See
+            <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationRequestHook"/>. Default is null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.PushConfigStore">
+            <summary>
+            Gets or sets the store for push notification configurations. Default is a new
+            <see cref="T:Voltaic.A2A.InMemoryA2APushConfigStore"/>. Setting null restores that. Configure before <see cref="M:Voltaic.A2A.A2AGrpcServer.StartAsync(System.Threading.CancellationToken)"/>.
+            </summary>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AGrpcServer.DeduplicateMessages">
+            <summary>
+            Gets or sets whether a message with an ID the same caller already sent is recognized as a repeat. See
+            <see cref="P:Voltaic.A2A.A2AEndpoint.DeduplicateMessages"/>. Default is false.
+            </summary>
+        </member>
+        <member name="E:Voltaic.A2A.A2AGrpcServer.PushNotificationAttempted">
+            <summary>
+            Occurs after each attempt to deliver a push notification. See
+            <see cref="E:Voltaic.A2A.A2AEndpoint.PushNotificationAttempted"/>. The sender is <see cref="P:Voltaic.A2A.A2AGrpcServer.Endpoint"/>.
+            </summary>
         </member>
         <member name="P:Voltaic.A2A.A2AGrpcServer.EnableAgentCardEndpoints">
             <summary>
@@ -848,11 +1834,12 @@
             </summary>
             <param name="handler">The agent handler. Must not be null.</param>
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="handler"/> is null.</exception>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)">
             <summary>
-            Sends a message to the agent handler and waits for the result. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Sends a message to the agent handler and waits for the result. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The message and optional configuration to send.</param>
             <param name="streaming">True to process the message as the streaming variant would; false for <c>SendMessage</c> semantics.</param>
@@ -863,8 +1850,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.SendStreamingMessageAsync(Voltaic.A2A.SendMessageRequest,System.Threading.CancellationToken)">
             <summary>
-            Sends a message to the agent handler and streams the resulting events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Sends a message to the agent handler and streams the resulting events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <remarks>The operation starts when enumeration starts; events are yielded as the agent handler produces them.</remarks>
             <param name="request">The message and optional configuration to send.</param>
@@ -875,8 +1862,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.GetTaskAsync(Voltaic.A2A.GetTaskRequest,System.Threading.CancellationToken)">
             <summary>
-            Gets a task by ID. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Gets a task by ID. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The task ID and optional history length.</param>
             <param name="token">Cancellation token for the operation.</param>
@@ -886,8 +1873,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.ListTasksAsync(Voltaic.A2A.ListTasksRequest,System.Threading.CancellationToken)">
             <summary>
-            Lists tasks, optionally filtered and paged. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Lists tasks, optionally filtered and paged. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The filters and paging options.</param>
             <param name="token">Cancellation token for the operation.</param>
@@ -897,8 +1884,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.CancelTaskAsync(Voltaic.A2A.CancelTaskRequest,System.Threading.CancellationToken)">
             <summary>
-            Requests cancellation of a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Requests cancellation of a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The task ID and optional metadata.</param>
             <param name="token">Cancellation token for the operation.</param>
@@ -908,8 +1895,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)">
             <summary>
-            Subscribes to updates for an existing task and streams its events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Subscribes to updates for an existing task and streams its events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <remarks>The operation starts when enumeration starts; events are yielded as the agent handler produces them.</remarks>
             <param name="request">The ID of the task to subscribe to.</param>
@@ -920,8 +1907,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.CreateTaskPushNotificationConfigAsync(Voltaic.A2A.CreateTaskPushNotificationConfigRequest,System.Threading.CancellationToken)">
             <summary>
-            Creates a push notification configuration for a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Creates a push notification configuration for a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The task ID and the configuration to create.</param>
             <param name="token">Cancellation token for the operation.</param>
@@ -931,8 +1918,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.GetTaskPushNotificationConfigAsync(Voltaic.A2A.GetTaskPushNotificationConfigRequest,System.Threading.CancellationToken)">
             <summary>
-            Gets a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Gets a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The task ID and configuration ID.</param>
             <param name="token">Cancellation token for the operation.</param>
@@ -942,8 +1929,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.ListTaskPushNotificationConfigAsync(Voltaic.A2A.ListTaskPushNotificationConfigRequest,System.Threading.CancellationToken)">
             <summary>
-            Lists a task's push notification configurations. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Lists a task's push notification configurations. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The task ID (and optional tenant).</param>
             <param name="token">Cancellation token for the operation.</param>
@@ -953,8 +1940,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.DeleteTaskPushNotificationConfigAsync(Voltaic.A2A.DeleteTaskPushNotificationConfigRequest,System.Threading.CancellationToken)">
             <summary>
-            Deletes a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-            the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, or a caller context.
+            Deletes a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+            and the <see cref="P:Voltaic.A2A.A2AGrpcServer.AuthenticationHandler"/>, and acts for the hosting application (see <see cref="T:Voltaic.A2A.A2AEndpoint"/>).
             </summary>
             <param name="request">The task ID and configuration ID.</param>
             <param name="token">Cancellation token for the operation.</param>
@@ -981,7 +1968,7 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcServer.Dispose">
             <summary>
-            Stops the server and releases its resources, including the internal endpoint. Calling this more than once has
+            Stops the server and releases its resources, including the endpoint unless it was passed to the constructor. Calling this more than once has
             no effect.
             </summary>
         </member>
@@ -994,13 +1981,13 @@
         </member>
         <member name="M:Voltaic.A2A.A2AGrpcWire.EncodeStatusDetails(System.Exception,System.String)">
             <summary>
-            The <c>grpc-status-details-bin</c> value of an error, or null. Only a refused version has one: its status is
-            shared with other errors, and the client needs the supported versions.
+            The <c>grpc-status-details-bin</c> value of an error, or null. Errors the A2A specification defines have one,
+            because several of them share a status, and a refused version also names the supported versions.
             </summary>
         </member>
-        <member name="M:Voltaic.A2A.A2AGrpcWire.DecodeVersionError(System.String,System.String)">
+        <member name="M:Voltaic.A2A.A2AGrpcWire.DecodeError(System.String,System.String)">
             <summary>
-            Reads a refused version from <c>grpc-status-details-bin</c>. Returns null for any other or unreadable value.
+            Reads the A2A error from <c>grpc-status-details-bin</c>. Returns null for an unknown or unreadable value.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.A2AHttpServer">
@@ -1017,13 +2004,21 @@
             <see cref="M:Voltaic.A2A.A2AHttpServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)"/>) are the same ones the HTTP bindings call and can also be invoked in-process.
             </summary>
         </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.Endpoint">
+            <summary>
+            Gets the endpoint that serves the requests. The operation methods and most settings of this class are the ones of
+            this endpoint.
+            </summary>
+        </member>
         <member name="P:Voltaic.A2A.A2AHttpServer.AgentCard">
             <summary>
             Gets or sets the public Agent Card, served without authentication at
             <see cref="F:Voltaic.A2A.A2AProtocol.AgentCardPath"/>. Its <c>capabilities</c> also gate server behavior:
             push notification methods require <c>pushNotifications</c>, and the extended card requires
-            <c>extendedAgentCard</c>. Set in the constructor; should not be set to null.
+            <c>extendedAgentCard</c>. Set in the constructor.
             </summary>
+            <exception cref="T:System.ArgumentNullException">Thrown when set to null.</exception>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="P:Voltaic.A2A.A2AHttpServer.ExtendedAgentCard">
             <summary>
@@ -1032,6 +2027,7 @@
             <see cref="P:Voltaic.A2A.A2AHttpServer.AgentCard"/> advertises <c>capabilities.extendedAgentCard</c>. Default is null, which returns
             <see cref="F:Voltaic.A2A.A2AErrorCode.ExtendedAgentCardNotConfigured"/> when the capability is advertised.
             </summary>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="P:Voltaic.A2A.A2AHttpServer.Handler">
             <summary>
@@ -1039,6 +2035,7 @@
             <see cref="M:Voltaic.A2A.A2AHttpServer.RegisterHandler(Voltaic.A2A.IA2AAgentHandler)"/>; message and cancel requests fail with
             <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> while it is null.
             </summary>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="P:Voltaic.A2A.A2AHttpServer.AuthenticationHandler">
             <summary>
@@ -1087,15 +2084,12 @@
         </member>
         <member name="P:Voltaic.A2A.A2AHttpServer.PushNotificationUrlValidator">
             <summary>
-            Gets or sets an optional validator for push notification webhook URLs, which replaces the built-in
-            server-side request forgery (SSRF) protection. When null (the default), a webhook URL must be absolute
-            <c>http</c> or <c>https</c> without user information, must not name <c>localhost</c> or a loopback,
-            private, link-local, carrier-grade NAT, or multicast IP literal, and is re-checked when the server
-            connects: if the host name resolves only to such addresses, delivery is refused (this also defeats DNS
-            rebinding). Redirects are never followed and no proxy is used. When set, the delegate alone decides:
-            return true to allow the URL (for example, an allowlist of webhook hosts, or loopback during local
-            development); connect-time address checks are then skipped. A URL that fails validation is rejected
-            with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the configuration is created.
+            Gets or sets an optional validator for push notification webhook URLs, which replaces
+            <see cref="P:Voltaic.A2A.A2AHttpServer.PushNotificationAddressPolicy"/>. When null (the default), the policy decides, both when the
+            configuration is created and when the server connects. When set, the delegate alone decides: return true to allow
+            the URL; connect-time address checks are then skipped. A URL that fails validation is rejected with
+            <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the configuration is created. Redirects are never followed and no
+            proxy is used.
             </summary>
         </member>
         <member name="P:Voltaic.A2A.A2AHttpServer.PushNotificationTimeoutMs">
@@ -1141,6 +2135,37 @@
             </summary>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
         </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.PushNotificationAddressPolicy">
+            <summary>
+            Gets or sets which addresses push notifications may be sent to. The default policy allows public addresses only. See
+            <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationAddressPolicy"/>. Setting null restores the default policy.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.PushNotificationRequestHook">
+            <summary>
+            Gets or sets a hook that runs before each attempt to send a push notification, for example to sign it. See
+            <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationRequestHook"/>. Default is null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.PushConfigStore">
+            <summary>
+            Gets or sets the store for push notification configurations. Default is a new
+            <see cref="T:Voltaic.A2A.InMemoryA2APushConfigStore"/>. Setting null restores that. Configure before <see cref="M:Voltaic.A2A.A2AHttpServer.StartAsync(System.Threading.CancellationToken)"/>.
+            </summary>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AHttpServer.DeduplicateMessages">
+            <summary>
+            Gets or sets whether a message with an ID the same caller already sent is recognized as a repeat. See
+            <see cref="P:Voltaic.A2A.A2AEndpoint.DeduplicateMessages"/>. Default is false.
+            </summary>
+        </member>
+        <member name="E:Voltaic.A2A.A2AHttpServer.PushNotificationAttempted">
+            <summary>
+            Occurs after each attempt to deliver a push notification. See
+            <see cref="E:Voltaic.A2A.A2AEndpoint.PushNotificationAttempted"/>. The sender is <see cref="P:Voltaic.A2A.A2AHttpServer.Endpoint"/>.
+            </summary>
+        </member>
         <member name="E:Voltaic.A2A.A2AHttpServer.Log">
             <summary>
             Occurs when the server logs a diagnostic message, such as a rejected request or a background handler error.
@@ -1160,12 +2185,25 @@
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="hostname"/> is null, empty, or whitespace, or <paramref name="agentCard"/> is null.</exception>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
         </member>
+        <member name="M:Voltaic.A2A.A2AHttpServer.#ctor(Voltaic.A2A.A2AEndpoint,System.String,System.Int32)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2AHttpServer"/> class that serves an endpoint, for example one with
+            several agents, or one that an <see cref="T:Voltaic.A2A.A2AGrpcServer"/> serves too. The server does not dispose the endpoint, and
+            tasks keep running when the server stops.
+            </summary>
+            <param name="endpoint">The endpoint. Must not be null.</param>
+            <param name="hostname">The host name to listen on, as in the other constructor.</param>
+            <param name="port">The port to listen on, from 0 to 65535.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="endpoint"/> is null, or <paramref name="hostname"/> is null, empty, or whitespace.</exception>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
+        </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.RegisterHandler(Voltaic.A2A.IA2AAgentHandler)">
             <summary>
             Sets or replaces the agent handler. Requests already in progress keep the handler they started with.
             </summary>
             <param name="handler">The agent handler.</param>
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="handler"/> is null.</exception>
+            <exception cref="T:System.InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.StartAsync(System.Threading.CancellationToken)">
             <summary>
@@ -1188,13 +2226,8 @@
         </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.Dispose">
             <summary>
-            Stops the server and releases the listener. Safe to call more than once.
-            </summary>
-        </member>
-        <member name="P:Voltaic.A2A.A2AHttpServer.HostToken">
-            <summary>
-            Gets or sets the lifetime of a server that hosts this one without starting it (the gRPC server); null when there
-            is none.
+            Stops the server and releases the listener, and the endpoint unless it was passed to the constructor. Safe to call
+            more than once.
             </summary>
         </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)">
@@ -1214,6 +2247,25 @@
             the handler runs, so every event of the task is delivered to that webhook.
             </remarks>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the request or message is missing or the push notification URL is not allowed, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when the message references an unknown task, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal, <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when a push notification configuration is supplied but the Agent Card does not advertise push notifications, <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> when no handler is registered, or <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidAgentResponse"/> when the handler produces no events.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AHttpServer.SendStreamingMessageAsync(Voltaic.A2A.SendMessageRequest,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>SendStreamingMessage</c>: runs the agent handler and yields each event of the task as it is applied
+            to the task store. The stream ends after the event that carries a terminal state, even when another caller
+            caused it (for example by canceling the task) or the handler is still running, and otherwise when the handler
+            returns. Interrupted states (input required, authentication required) do not end it.
+            </summary>
+            <remarks>
+            On a running server the task outlives the request: when the caller stops reading or disconnects, the handler keeps
+            running and its events are still saved, so the caller can return with <see cref="M:Voltaic.A2A.A2AHttpServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)"/> or
+            <see cref="M:Voltaic.A2A.A2AHttpServer.GetTaskAsync(Voltaic.A2A.GetTaskRequest,System.Threading.CancellationToken)"/>. Called in-process on a server that is not running, canceling
+            <paramref name="token"/> cancels the handler. When the handler throws, the error ends the stream and the task is
+            saved as failed.
+            </remarks>
+            <param name="request">The request. Must contain a message.</param>
+            <param name="token">Cancellation token for the stream.</param>
+            <returns>The task's events, in order.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/>, or <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> under the same conditions as <see cref="M:Voltaic.A2A.A2AHttpServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)"/>, and with <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the Agent Card declares <c>capabilities.streaming</c> false.</exception>
         </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.GetTaskAsync(Voltaic.A2A.GetTaskRequest,System.Threading.CancellationToken)">
             <summary>
@@ -1243,11 +2295,22 @@
             <returns>The task after cancellation.</returns>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotCancelable"/> when the task is terminal, or <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> when no handler is registered.</exception>
         </member>
+        <member name="M:Voltaic.A2A.A2AHttpServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)">
+            <summary>
+            Handles <c>SubscribeToTask</c>: yields the current task, then every later event for it. The subscription ends
+            after the event that carries a terminal state (completed, failed, canceled, or rejected), when the caller stops
+            enumerating, or when <paramref name="token"/> is canceled. No event is missed or repeated between the current
+            task and the later events, and every subscriber of a task sees the same events in the same order.
+            </summary>
+            <param name="request">The request.</param>
+            <param name="token">Cancellation token for the stream.</param>
+            <returns>The current task followed by its later events.</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID, or <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal or the Agent Card declares <c>capabilities.streaming</c> false.</exception>
+        </member>
         <member name="M:Voltaic.A2A.A2AHttpServer.CreateTaskPushNotificationConfigAsync(Voltaic.A2A.CreateTaskPushNotificationConfigRequest,System.Threading.CancellationToken)">
             <summary>
             Handles <c>CreateTaskPushNotificationConfig</c>: stores a push notification configuration for a task,
             replacing any with the same configuration ID. The ID is the request's, the config's, or a new one.
-            Configurations are held in memory.
             </summary>
             <param name="request">The request.</param>
             <param name="token">Cancellation token for the request.</param>
@@ -1283,37 +2346,6 @@
             <returns>A completed task.</returns>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.PushNotificationNotSupported"/> when push notifications are not advertised, <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the task ID is missing, or <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID.</exception>
         </member>
-        <member name="M:Voltaic.A2A.A2AHttpServer.SendStreamingMessageAsync(Voltaic.A2A.SendMessageRequest,System.Threading.CancellationToken)">
-            <summary>
-            Handles <c>SendStreamingMessage</c>: runs the agent handler and yields each event of the task as it is applied
-            to the task store. The stream ends after the event that carries a terminal state, even when another caller
-            caused it (for example by canceling the task) or the handler is still running, and otherwise when the handler
-            returns. Interrupted states (input required, authentication required) do not end it.
-            </summary>
-            <remarks>
-            On a running server the task outlives the request: when the caller stops reading or disconnects, the handler keeps
-            running and its events are still saved, so the caller can return with <see cref="M:Voltaic.A2A.A2AHttpServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)"/> or
-            <see cref="M:Voltaic.A2A.A2AHttpServer.GetTaskAsync(Voltaic.A2A.GetTaskRequest,System.Threading.CancellationToken)"/>. Called in-process on a server that is not running, canceling
-            <paramref name="token"/> cancels the handler. When the handler throws, the error ends the stream and the task is
-            saved as failed.
-            </remarks>
-            <param name="request">The request. Must contain a message.</param>
-            <param name="token">Cancellation token for the stream.</param>
-            <returns>The task's events, in order.</returns>
-            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/>, <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/>, or <see cref="F:Voltaic.A2A.A2AErrorCode.InternalError"/> under the same conditions as <see cref="M:Voltaic.A2A.A2AHttpServer.SendMessageAsync(Voltaic.A2A.SendMessageRequest,System.Boolean,System.Threading.CancellationToken)"/>, and with <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the Agent Card declares <c>capabilities.streaming</c> false.</exception>
-        </member>
-        <member name="M:Voltaic.A2A.A2AHttpServer.SubscribeToTaskAsync(Voltaic.A2A.SubscribeToTaskRequest,System.Threading.CancellationToken)">
-            <summary>
-            Handles <c>SubscribeToTask</c>: yields the current task, then every later event for it. The subscription ends
-            after the event that carries a terminal state (completed, failed, canceled, or rejected), when the caller stops
-            enumerating, or when <paramref name="token"/> is canceled. No event is missed or repeated between the current
-            task and the later events, and every subscriber of a task sees the same events in the same order.
-            </summary>
-            <param name="request">The request.</param>
-            <param name="token">Cancellation token for the stream.</param>
-            <returns>The current task followed by its later events.</returns>
-            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the ID is missing, <see cref="F:Voltaic.A2A.A2AErrorCode.TaskNotFound"/> when no task has the ID, or <see cref="F:Voltaic.A2A.A2AErrorCode.UnsupportedOperation"/> when the task is terminal or the Agent Card declares <c>capabilities.streaming</c> false.</exception>
-        </member>
         <member name="T:Voltaic.A2A.A2AJson">
             <summary>
             JSON configuration used by Voltaic's A2A implementation.
@@ -1325,6 +2357,187 @@
             returned on every call and is shared by Voltaic's A2A clients and servers; treat it as read-only (it becomes
             immutable after first use, and modifying it afterwards throws <see cref="T:System.InvalidOperationException"/>).
             Thread-safe.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2AJsonWebKey">
+            <summary>
+            A public key as a JSON Web Key (RFC 7517), for Agent Card signatures. It holds elliptic-curve and RSA public keys only:
+            there is no member for a private part, so publishing one cannot leak it, and private members in JSON that is read are
+            dropped. Not thread-safe while it is being changed.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.KeyType">
+            <summary>
+            Gets or sets the key type (<c>kty</c>): <c>EC</c> or <c>RSA</c>. Default is an empty string.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.KeyId">
+            <summary>
+            Gets or sets the key ID (<c>kid</c>), which a signature names. Null when the key has none.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.Algorithm">
+            <summary>
+            Gets or sets the algorithm the key is for (<c>alg</c>). When set, signatures with another algorithm are refused. Null
+            allows any algorithm that fits the key.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.Use">
+            <summary>
+            Gets or sets what the key is for (<c>use</c>). Verification refuses a key with a value other than <c>sig</c> or null.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.Curve">
+            <summary>
+            Gets or sets the curve of an elliptic-curve key (<c>crv</c>): <c>P-256</c>, <c>P-384</c>, or <c>P-521</c>. Null for
+            RSA.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.X">
+            <summary>
+            Gets or sets the x coordinate of an elliptic-curve key (<c>x</c>), base64url-encoded. Null for RSA.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.Y">
+            <summary>
+            Gets or sets the y coordinate of an elliptic-curve key (<c>y</c>), base64url-encoded. Null for RSA.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.Modulus">
+            <summary>
+            Gets or sets the modulus of an RSA key (<c>n</c>), base64url-encoded. Null for elliptic-curve keys.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.Exponent">
+            <summary>
+            Gets or sets the exponent of an RSA key (<c>e</c>), base64url-encoded. Null for elliptic-curve keys.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKey.ExpiresAt">
+            <summary>
+            Gets or sets when the key stops being valid. Verification refuses it from then on. This is the application's own
+            setting and not part of the JSON. Default is null, which means it does not expire.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AJsonWebKey.FromEcdsa(System.String,System.Security.Cryptography.ECDsa)">
+            <summary>
+            Creates a key from the public part of an ECDSA key.
+            </summary>
+            <param name="keyId">The key ID. Must not be null or empty.</param>
+            <param name="key">The key, on curve P-256, P-384, or P-521. Must not be null. Only its public part is read.</param>
+            <returns>The public key.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keyId"/> is null or empty or <paramref name="key"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when the key uses another curve.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AJsonWebKey.FromRsa(System.String,System.Security.Cryptography.RSA)">
+            <summary>
+            Creates a key from the public part of an RSA key.
+            </summary>
+            <param name="keyId">The key ID. Must not be null or empty.</param>
+            <param name="key">The key, of at least 2048 bits. Must not be null. Only its public part is read.</param>
+            <returns>The public key.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keyId"/> is null or empty or <paramref name="key"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when the key is smaller than 2048 bits.</exception>
+        </member>
+        <member name="T:Voltaic.A2A.A2AJsonWebKeySet">
+            <summary>
+            A JSON Web Key Set (RFC 7517) of public keys. Serve <see cref="M:Voltaic.A2A.A2AJsonWebKeySet.ToJson"/> at the URL your card signatures name in
+            <c>jku</c>, so that others can verify them. Not thread-safe while it is being changed.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJsonWebKeySet.Keys">
+            <summary>
+            Gets or sets the keys. Default is an empty list.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2AJsonWebKeySet.Parse(System.String)">
+            <summary>
+            Reads a key set. Keys of other types and members this class does not know are dropped, private ones included.
+            </summary>
+            <param name="json">The JSON. Must not be null.</param>
+            <returns>The key set.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="json"/> is null.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the text is not a key set.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AJsonWebKeySet.ToJson">
+            <summary>
+            Writes the key set as JSON.
+            </summary>
+            <returns>The JSON, which contains public members only.</returns>
+        </member>
+        <member name="T:Voltaic.A2A.A2AJwksCardKeyResolver">
+            <summary>
+            Fetches public keys from the key set URL (<c>jku</c>) that an Agent Card signature names, from origins you list.
+            Thread-safe.
+            </summary>
+            <remarks>
+            The URL comes from the card, so anyone can sign a card with their own key and point to their own key set. Such a
+            signature is valid and proves nothing. The origins you list are what you trust: list only origins whose operator may
+            speak for the agents you accept. URLs must use <c>https</c>. Key sets are cached, and a key that is not in the cached
+            set causes a new request at most every 30 seconds, so that a rotated key is found.
+            </remarks>
+        </member>
+        <member name="M:Voltaic.A2A.A2AJwksCardKeyResolver.#ctor(System.Net.Http.HttpClient,System.String[])">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2AJwksCardKeyResolver"/> class.
+            </summary>
+            <param name="httpClient">The client to fetch with, which the resolver does not dispose. Must not be null. Build it on <see cref="M:Voltaic.Core.OutboundAddressPolicy.CreateHandler"/>, which also does not follow redirects.</param>
+            <param name="allowedOrigins">The origins keys may come from, for example <c>https://agents.example.com</c>. Must not be null or empty.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when an argument is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when no origin is given or one is not an https origin.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJwksCardKeyResolver.CacheDuration">
+            <summary>
+            Gets or sets how long a fetched key set is used. A revoked key stays accepted for up to this long. Default is 15
+            minutes. Minimum is zero, which fetches every time.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is negative.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJwksCardKeyResolver.MaxResponseSize">
+            <summary>
+            Gets or sets the largest key set that is read, in bytes. Default is 262144. Minimum is 1024.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 1024.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJwksCardKeyResolver.TimeoutMs">
+            <summary>
+            Gets or sets how long a fetch may take, in milliseconds. Default is 10000. Minimum is 100.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 100.</exception>
+        </member>
+        <member name="P:Voltaic.A2A.A2AJwksCardKeyResolver.MaxCachedSets">
+            <summary>
+            Gets or sets how many key sets are cached. When it is exceeded the cache is emptied. Default is 100. Minimum is 1.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 1.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2AJwksCardKeyResolver.ResolveAsync(Voltaic.A2A.A2ACardKeyRequest,System.Threading.CancellationToken)">
+            <summary>
+            Returns the key from the key set the signature names, or null when it names none, its origin is not allowed, or the
+            set does not have the key.
+            </summary>
+            <param name="request">What the signature says about its key. Must not be null.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The key, or null.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
+            <exception cref="T:System.Net.Http.HttpRequestException">Thrown when the key set cannot be fetched, is too large, or was redirected to an origin that is not allowed.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the response is not a key set.</exception>
+            <exception cref="T:System.OperationCanceledException">Thrown when the fetch times out or <paramref name="token"/> is canceled.</exception>
+        </member>
+        <member name="T:Voltaic.A2A.A2AMessageClaim">
+            <summary>
+            A message this process is handling under <see cref="P:Voltaic.A2A.A2AEndpoint.DeduplicateMessages"/>, from its claim until its handler
+            is done.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AMessageClaim.IsSaved">
+            <summary>
+            Whether anything was saved for the message, after which a repeat has a task to return.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2AMessageClaim.Settled">
+            <summary>
+            Completes when something was saved or the handler is done, whichever is first.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.A2AProtocol">
@@ -1354,6 +2567,12 @@
             <summary>
             Header carrying <see cref="P:Voltaic.A2A.PushNotificationConfig.Token"/> on push notification requests, so the receiving
             webhook can check that a notification belongs to a configuration it created: <c>X-A2A-Notification-Token</c>.
+            </summary>
+        </member>
+        <member name="F:Voltaic.A2A.A2AProtocol.NotificationIdHeader">
+            <summary>
+            Header carrying the ID of a push notification delivery: <c>X-A2A-Notification-Id</c>. Retries of one delivery have
+            the same ID, so the receiving webhook can drop duplicates.
             </summary>
         </member>
         <member name="F:Voltaic.A2A.A2AProtocol.AgentCardPath">
@@ -1586,6 +2805,106 @@
             <param name="message">A human-readable description of why the operation is unsupported.</param>
             <returns>A new exception. Never null.</returns>
         </member>
+        <member name="T:Voltaic.A2A.A2APushNotificationAttemptedEventArgs">
+            <summary>
+            Reports how one attempt to deliver a push notification went. It carries no URL, credentials, or payload.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.DeliveryId">
+            <summary>
+            Gets the delivery's ID, the same for every attempt.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.AgentId">
+            <summary>
+            Gets the ID of the agent the task belongs to. An empty string on servers with one agent.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.TaskId">
+            <summary>
+            Gets the task ID.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.ConfigurationId">
+            <summary>
+            Gets the push notification configuration ID.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.Attempt">
+            <summary>
+            Gets the attempt number, starting at 1.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.Duration">
+            <summary>
+            Gets how long the attempt took, including the request hook.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.Succeeded">
+            <summary>
+            Gets whether the webhook accepted the notification with a 2xx status.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.StatusCode">
+            <summary>
+            Gets the HTTP status the webhook answered with, or null when there was no answer.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.Error">
+            <summary>
+            Gets what went wrong: <c>http_error</c> (a status outside 2xx), <c>timeout</c>, <c>address_refused</c> (the address
+            policy), <c>connection</c>, <c>hook</c> (the request hook threw), or <c>canceled</c> (the server shut down). Null on
+            success.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationAttemptedEventArgs.WillRetry">
+            <summary>
+            Gets whether another attempt follows. When false, this delivery is finished, successfully or not.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2APushNotificationRequest">
+            <summary>
+            One push notification about to be sent, passed to <see cref="P:Voltaic.A2A.A2AEndpoint.PushNotificationRequestHook"/> so that the
+            application can sign it. Valid only while the hook runs. Not thread-safe.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationRequest.DeliveryId">
+            <summary>
+            Gets the delivery's ID, also sent as the <see cref="F:Voltaic.A2A.A2AProtocol.NotificationIdHeader"/> header. It is the same for
+            every attempt, so a receiver can drop duplicates.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationRequest.Attempt">
+            <summary>
+            Gets the attempt number, starting at 1.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationRequest.AgentId">
+            <summary>
+            Gets the ID of the agent the task belongs to. An empty string on servers with one agent.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationRequest.Configuration">
+            <summary>
+            Gets the configuration the notification is sent for. It carries the webhook's credentials, so do not log it.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationRequest.Url">
+            <summary>
+            Gets the webhook URL.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationRequest.Body">
+            <summary>
+            Gets the exact bytes of the request body.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2APushNotificationRequest.Headers">
+            <summary>
+            Gets the request headers, with Voltaic's own already set. Add headers here, for example a signature;
+            <see cref="M:System.Net.Http.Headers.HttpHeaders.TryAddWithoutValidation(System.String,System.String)"/> accepts any name.
+            </summary>
+        </member>
         <member name="T:Voltaic.A2A.A2ARequestContext">
             <summary>
             Describes the request an <see cref="T:Voltaic.A2A.IA2AAgentHandler"/> is handling. The server builds a new instance per
@@ -1656,6 +2975,12 @@
             not authenticated or the result carried no claims.
             </summary>
         </member>
+        <member name="P:Voltaic.A2A.A2ARequestContext.Call">
+            <summary>
+            Gets or sets the call this request arrived on: the agent, tenant, binding, headers, and caller. Never null; default
+            is <see cref="P:Voltaic.A2A.A2ACallContext.Host"/>.
+            </summary>
+        </member>
         <member name="T:Voltaic.A2A.A2ARestErrors">
             <summary>
             Maps A2A errors to and from the HTTP+JSON binding's error format: a <c>google.rpc.Status</c> JSON object with a
@@ -1691,10 +3016,55 @@
             Returns null when the body is neither.
             </summary>
         </member>
-        <member name="T:Voltaic.A2A.A2AStreamFailedException">
+        <member name="T:Voltaic.A2A.A2ARestRoute">
             <summary>
-            Wraps an error that ended an HTTP+JSON stream after its headers were sent, when the only way left to report it is to
-            close the connection.
+            An HTTP+JSON request path, taken apart. Every route also has a form with a leading tenant segment.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ARestRoute.Method">
+            <summary>
+            The A2A method the route serves, or null when the path is not a route.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ARestRoute.Template">
+            <summary>
+            The route template for telemetry, which never carries an ID or a tenant.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ASignatureAlgorithms">
+            <summary>
+            The JWS algorithms (RFC 7518) supported for Agent Card signatures. All are asymmetric: a shared secret cannot show who
+            signed a card.
+            </summary>
+        </member>
+        <member name="F:Voltaic.A2A.A2ASignatureAlgorithms.ES256">
+            <summary>ECDSA with the P-256 curve and SHA-256.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.A2ASignatureAlgorithms.ES384">
+            <summary>ECDSA with the P-384 curve and SHA-384.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.A2ASignatureAlgorithms.ES512">
+            <summary>ECDSA with the P-521 curve and SHA-512.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.A2ASignatureAlgorithms.RS256">
+            <summary>RSASSA-PKCS1-v1_5 with SHA-256.</summary>
+        </member>
+        <member name="F:Voltaic.A2A.A2ASignatureAlgorithms.PS256">
+            <summary>RSASSA-PSS with SHA-256.</summary>
+        </member>
+        <member name="P:Voltaic.A2A.A2ASignatureAlgorithms.All">
+            <summary>
+            Gets every supported algorithm.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ASingleAgentResolver">
+            <summary>
+            Serves one agent. A call that names a different agent finds none.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2AStoredTask">
+            <summary>
+            A task in <see cref="T:Voltaic.A2A.InMemoryA2ATaskStore"/> with its owner, which is kept beside the task and so never reaches a client.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.A2ATaskGate">
@@ -1814,14 +3184,7 @@
         </member>
         <member name="T:Voltaic.A2A.A2ATelemetry">
             <summary>
-            Maps A2A HTTP+JSON routes and gRPC paths to bounded telemetry labels: the route template (never the raw path,
-            which carries task and configuration IDs) and the A2A method it serves. Thread-safe (stateless).
-            </summary>
-        </member>
-        <member name="M:Voltaic.A2A.A2ATelemetry.RestRouteOf(System.String,System.String,System.String@)">
-            <summary>
-            Returns the route template of an HTTP+JSON task or message path and sets <paramref name="method"/> to the A2A
-            method it serves; <see cref="F:Voltaic.Core.VoltaicTelemetryNames.SpanHttpUnmatchedRoute"/> and null when it is not one.
+            Maps A2A HTTP+JSON and gRPC request paths to the A2A method they call, a bounded telemetry label. Thread-safe (stateless).
             </summary>
         </member>
         <member name="M:Voltaic.A2A.A2ATelemetry.RestMethodOf(System.String,System.String)">
@@ -1834,6 +3197,46 @@
             Returns the A2A method of a gRPC path (<c>/lf.a2a.v1.A2AService/SendMessage</c> is <c>SendMessage</c>), or
             <c>_OTHER</c>.
             </summary>
+        </member>
+        <member name="T:Voltaic.A2A.A2ATrustedCardKeys">
+            <summary>
+            A fixed set of trusted public keys, looked up by key ID. It ignores the key set URL a signature names. Keys may be
+            replaced and removed while it is used. Thread-safe.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.A2ATrustedCardKeys.#ctor(Voltaic.A2A.A2AJsonWebKey[])">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.A2A.A2ATrustedCardKeys"/> class.
+            </summary>
+            <param name="keys">The keys. Each needs a <see cref="P:Voltaic.A2A.A2AJsonWebKey.KeyId"/>.</param>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keys"/> or a key is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when a key has no ID.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ATrustedCardKeys.Add(Voltaic.A2A.A2AJsonWebKey)">
+            <summary>
+            Adds a key, replacing one with the same ID.
+            </summary>
+            <param name="key">The key. Must not be null.</param>
+            <returns>This set, so calls can be chained.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+            <exception cref="T:System.ArgumentException">Thrown when the key has no ID.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ATrustedCardKeys.Remove(System.String)">
+            <summary>
+            Removes a key, for example one that was revoked.
+            </summary>
+            <param name="keyId">The key ID. Must not be null.</param>
+            <returns>True when the key was there.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="keyId"/> is null.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.A2ATrustedCardKeys.ResolveAsync(Voltaic.A2A.A2ACardKeyRequest,System.Threading.CancellationToken)">
+            <summary>
+            Returns the key with the requested ID, or null.
+            </summary>
+            <param name="request">What the signature says about its key. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the lookup is synchronous).</param>
+            <returns>The key, or null.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="request"/> is null.</exception>
         </member>
         <member name="T:Voltaic.A2A.A2AVersionCheck">
             <summary>
@@ -1849,23 +3252,6 @@
         <member name="M:Voltaic.A2A.A2AVersionCheck.Error(System.String,System.Collections.Generic.IEnumerable{System.String})">
             <summary>
             Builds the error, with the supported versions in its data.
-            </summary>
-        </member>
-        <member name="T:Voltaic.A2A.A2AWebhookAddressPolicy">
-            <summary>
-            Decides whether a push notification webhook may be called, following the A2A security guidance: reject
-            loopback, private, link-local, and other non-public addresses to prevent server-side request forgery.
-            </summary>
-        </member>
-        <member name="M:Voltaic.A2A.A2AWebhookAddressPolicy.ValidateUrl(System.Uri)">
-            <summary>
-            Validates a webhook URL's shape: absolute http or https, no user info, and, when the host is an IP
-            literal or <c>localhost</c>, a public address. Returns null when valid, or the reason it is not.
-            </summary>
-        </member>
-        <member name="M:Voltaic.A2A.A2AWebhookAddressPolicy.IsPublic(System.Net.IPAddress)">
-            <summary>
-            Returns true when <paramref name="address"/> is a public unicast address.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.AgentCapabilities">
@@ -2426,11 +3812,101 @@
             <param name="token">Cancellation token for the request.</param>
             <returns>A task that completes when the cancellation events have been written.</returns>
         </member>
+        <member name="T:Voltaic.A2A.IA2AAgentResolver">
+            <summary>
+            Finds the agent a call addresses. An <see cref="T:Voltaic.A2A.A2AEndpoint"/> calls it once per request, after the host authenticated
+            the caller. Implementations must be thread-safe. <see cref="T:Voltaic.A2A.A2AAgentRegistry"/> is a ready-made implementation.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.IA2AAgentResolver.ResolveAsync(Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Returns the agent for a call.
+            </summary>
+            <param name="context">The call: the agent ID and tenant the request named, its headers, and the authenticated caller.</param>
+            <param name="token">Cancellation token for the request.</param>
+            <returns>The agent, or null when there is none or the caller may not know about it. Both get the same "not found" answer. Return the same instance for the same agent every time, or instances that share their stores.</returns>
+        </member>
+        <member name="T:Voltaic.A2A.IA2ACardKeyResolver">
+            <summary>
+            Finds the public key for an Agent Card signature. This decides whom you trust: a valid signature shows that the holder
+            of the key signed the card, so return only keys you know belong to a party you trust. Implementations must be
+            thread-safe. <see cref="T:Voltaic.A2A.A2ATrustedCardKeys"/> and <see cref="T:Voltaic.A2A.A2AJwksCardKeyResolver"/> are ready-made.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.IA2ACardKeyResolver.ResolveAsync(Voltaic.A2A.A2ACardKeyRequest,System.Threading.CancellationToken)">
+            <summary>
+            Returns the key for a signature.
+            </summary>
+            <param name="request">What the signature says about its key.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The key, or null when no trusted key matches. An exception fails this signature only.</returns>
+        </member>
+        <member name="T:Voltaic.A2A.IA2APushConfigStore">
+            <summary>
+            Keeps the push notification configurations of tasks. Use your own to let webhooks survive a restart.
+            Implementations must be thread-safe. <see cref="T:Voltaic.A2A.InMemoryA2APushConfigStore"/> is the default.
+            <para>
+            Security: stored entries contain credentials for the client's webhook (<see cref="P:Voltaic.A2A.PushNotificationConfig.Token"/> and
+            <see cref="P:Voltaic.A2A.AuthenticationInfo.Credentials"/>). Encrypt them at rest and keep them out of logs.
+            </para>
+            <para>
+            The endpoint checks that the caller may see the task before it calls the store, so a store does not have to check the
+            principal again. It must keep agents apart (<see cref="P:Voltaic.A2A.A2ACallContext.AgentId"/>).
+            </para>
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.IA2APushConfigStore.SaveAsync(Voltaic.A2A.TaskPushNotificationConfig,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Creates or replaces a configuration. Its task ID and ID are set.
+            </summary>
+            <param name="config">The configuration. Must not be null.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>A task that completes when the configuration is stored.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.IA2APushConfigStore.GetAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Gets one configuration of a task.
+            </summary>
+            <param name="taskId">The task ID.</param>
+            <param name="configId">The configuration ID.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The configuration, or null when there is none.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.IA2APushConfigStore.ListAsync(System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Lists a task's configurations. It is called for every event of a task whose agent advertises push notifications,
+            and the next event of that task waits for it, so it should be fast. An exception here is logged and the event is not
+            delivered to webhooks; the task is not affected.
+            </summary>
+            <param name="taskId">The task ID.</param>
+            <param name="context">The call. For an event, the one that started the work.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The configurations, in any order; empty when there are none.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.IA2APushConfigStore.DeleteAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Deletes a configuration. Deleting one that does not exist has no effect.
+            </summary>
+            <param name="taskId">The task ID.</param>
+            <param name="configId">The configuration ID.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>A task that completes when the configuration is deleted.</returns>
+        </member>
         <member name="T:Voltaic.A2A.IA2ATaskStore">
             <summary>
-            Persists A2A tasks for <see cref="T:Voltaic.A2A.A2AHttpServer"/> and <see cref="T:Voltaic.A2A.A2AGrpcServer"/>. Implementations must be
-            thread-safe, and should store and return copies so callers cannot mutate stored state.
+            Persists A2A tasks for <see cref="T:Voltaic.A2A.A2AEndpoint"/>, <see cref="T:Voltaic.A2A.A2AHttpServer"/>, and <see cref="T:Voltaic.A2A.A2AGrpcServer"/>.
+            Implementations must be thread-safe, and should store and return copies so callers cannot mutate stored state.
             <see cref="T:Voltaic.A2A.InMemoryA2ATaskStore"/> is the default.
+            <para>
+            The servers call only the methods that take an <see cref="T:Voltaic.A2A.A2ACallContext"/>. Their default implementations ignore it
+            and call the method without one, so a store that implements only those shows every task to every caller. Override the
+            methods with a context to keep callers apart: record who created a task, return null for a task the caller may not
+            see, and leave it out of lists. The client then gets the same answer as for a task that does not exist. Show every
+            task when <see cref="P:Voltaic.A2A.A2ACallContext.IsHost"/> is true.
+            </para>
             </summary>
         </member>
         <member name="M:Voltaic.A2A.IA2ATaskStore.GetTaskAsync(System.String,System.Threading.CancellationToken)">
@@ -2468,24 +3944,169 @@
             <returns>One page of tasks, with the total count and the next page token (empty on the last page).</returns>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the page token is invalid.</exception>
         </member>
+        <member name="M:Voltaic.A2A.IA2ATaskStore.GetTaskAsync(System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Gets a task by ID for a caller. The default implementation ignores the caller.
+            </summary>
+            <param name="taskId">The task ID.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>The task, or null when no task has that ID or the caller may not see it.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.IA2ATaskStore.SaveTaskAsync(System.String,Voltaic.A2A.AgentTask,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Creates or replaces a task for a caller. The first save of a task decides who owns it. Events saved after the
+            request has ended carry the context of the request that started the work. The default implementation ignores the
+            caller.
+            </summary>
+            <param name="taskId">The task ID to store it under.</param>
+            <param name="task">The task to store.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>A task that completes when the task has been stored.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.IA2ATaskStore.DeleteTaskAsync(System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Deletes a task for a caller. Voltaic does not call this; it is here for hosts. Deleting an unknown ID, or a task
+            the caller may not see, has no effect. The default implementation ignores the caller.
+            </summary>
+            <param name="taskId">The task ID.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>A task that completes when the task has been deleted.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.IA2ATaskStore.ListTasksAsync(Voltaic.A2A.ListTasksRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Lists the tasks a caller may see, with the same filters and paging as the method without a context. Counts and
+            page tokens must not reveal other callers' tasks. The default implementation ignores the caller.
+            </summary>
+            <param name="request">The list request. Must not be null.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>One page of tasks, with the total count and the next page token (empty on the last page).</returns>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the page token is invalid.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.IA2ATaskStore.ClaimMessageAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Claims a message ID, so that a repeated message is recognized. Called only when
+            <see cref="P:Voltaic.A2A.A2AEndpoint.DeduplicateMessages"/> is on. The check and the claim must be one atomic step, and a claim
+            must be scoped like a task, so one caller cannot find out which IDs another has used. The default implementation
+            grants every claim, which turns deduplication off.
+            </summary>
+            <param name="messageId">The client's message ID.</param>
+            <param name="taskId">The ID of the task the message belongs to.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>Null when the message is new and the claim is granted; otherwise the ID of the task that the first copy of the message belongs to.</returns>
+        </member>
+        <member name="M:Voltaic.A2A.IA2ATaskStore.ReleaseMessageAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Gives up a claim because its message failed before anything was saved, so that the client can send it again. The
+            default implementation does nothing.
+            </summary>
+            <param name="messageId">The client's message ID.</param>
+            <param name="taskId">The task ID the claim was made with. A claim made with another task ID must be kept.</param>
+            <param name="context">The call.</param>
+            <param name="token">Cancellation token for the operation.</param>
+            <returns>A task that completes when the claim is released.</returns>
+        </member>
+        <member name="T:Voltaic.A2A.InMemoryA2APushConfigStore">
+            <summary>
+            An in-memory, thread-safe <see cref="T:Voltaic.A2A.IA2APushConfigStore"/> that keeps agents apart. Contents, including webhook
+            credentials, stay in memory and are lost when the process exits.
+            </summary>
+        </member>
+        <member name="M:Voltaic.A2A.InMemoryA2APushConfigStore.SaveAsync(Voltaic.A2A.TaskPushNotificationConfig,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Creates or replaces a configuration.
+            </summary>
+            <param name="config">The configuration. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>A completed task.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="config"/> or <paramref name="context"/> is null.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.InMemoryA2APushConfigStore.GetAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Gets one configuration of a task.
+            </summary>
+            <param name="taskId">The task ID. Must not be null.</param>
+            <param name="configId">The configuration ID. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>The configuration, or null when there is none.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when an argument is null.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.InMemoryA2APushConfigStore.ListAsync(System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Lists a task's configurations, ordered by ID.
+            </summary>
+            <param name="taskId">The task ID. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>The configurations; empty when there are none.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="taskId"/> or <paramref name="context"/> is null.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.InMemoryA2APushConfigStore.DeleteAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Deletes a configuration. Deleting one that does not exist has no effect.
+            </summary>
+            <param name="taskId">The task ID. Must not be null.</param>
+            <param name="configId">The configuration ID. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>A completed task.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when an argument is null.</exception>
+        </member>
         <member name="T:Voltaic.A2A.InMemoryA2ATaskStore">
             <summary>
             An in-memory, thread-safe <see cref="T:Voltaic.A2A.IA2ATaskStore"/>. Tasks are cloned on save and on read, so callers
             never share state with the store. Contents are lost when the process exits.
+            <para>
+            Tasks belong to the agent, tenant, and principal that created them, and nobody else can see them (see
+            <see cref="P:Voltaic.A2A.InMemoryA2ATaskStore.ScopeToPrincipal"/>). The methods without an <see cref="T:Voltaic.A2A.A2ACallContext"/> are for the hosting application:
+            they see every task. A task the host saves that way belongs to no principal and no tenant, so only callers without
+            either can see it.
+            </para>
             </summary>
+        </member>
+        <member name="P:Voltaic.A2A.InMemoryA2ATaskStore.ScopeToPrincipal">
+            <summary>
+            Gets or sets whether a task is visible only to the principal that created it
+            (<see cref="P:Voltaic.Core.AuthenticationResult.Principal"/>). Default is true. Without authentication every caller has the
+            same (missing) principal, so nothing changes there. Set it to false when your principals share tasks; agents and
+            tenants are still kept apart.
+            </summary>
+        </member>
+        <member name="P:Voltaic.A2A.InMemoryA2ATaskStore.MaxMessageClaims">
+            <summary>
+            Gets or sets how many message IDs are remembered for <see cref="P:Voltaic.A2A.A2AEndpoint.DeduplicateMessages"/>. The oldest are
+            forgotten first. Default is 100000. Minimum is 1.
+            </summary>
+            <exception cref="T:System.ArgumentOutOfRangeException">Thrown when the value is below 1.</exception>
         </member>
         <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.GetTaskAsync(System.String,System.Threading.CancellationToken)">
             <summary>
-            Gets a copy of a task by ID.
+            Gets a copy of a task by ID, whoever owns it.
             </summary>
             <param name="taskId">The task ID. Must not be null.</param>
             <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
             <returns>A copy of the task, or null when no task has that ID.</returns>
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="taskId"/> is null.</exception>
         </member>
+        <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.GetTaskAsync(System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Gets a copy of a task the caller may see.
+            </summary>
+            <param name="taskId">The task ID. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>A copy of the task, or null when there is none or it belongs to someone else.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="taskId"/> or <paramref name="context"/> is null.</exception>
+        </member>
         <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.SaveTaskAsync(System.String,Voltaic.A2A.AgentTask,System.Threading.CancellationToken)">
             <summary>
-            Stores a copy of a task, replacing any task with the same ID.
+            Stores a copy of a task, replacing any task with the same ID and keeping its owner.
             </summary>
             <param name="taskId">The task ID. Must not be null.</param>
             <param name="task">The task. Must not be null.</param>
@@ -2493,18 +4114,40 @@
             <returns>A completed task.</returns>
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="taskId"/> or <paramref name="task"/> is null.</exception>
         </member>
+        <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.SaveTaskAsync(System.String,Voltaic.A2A.AgentTask,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Stores a copy of a task. A task the caller may see is replaced and keeps its owner; otherwise a new one is created
+            that belongs to the caller.
+            </summary>
+            <param name="taskId">The task ID. Must not be null.</param>
+            <param name="task">The task. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>A completed task.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="taskId"/>, <paramref name="task"/>, or <paramref name="context"/> is null.</exception>
+        </member>
         <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.DeleteTaskAsync(System.String,System.Threading.CancellationToken)">
             <summary>
-            Deletes a task. Deleting an unknown ID has no effect.
+            Deletes a task, whoever owns it. Deleting an unknown ID has no effect.
             </summary>
             <param name="taskId">The task ID. Must not be null.</param>
             <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
             <returns>A completed task.</returns>
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="taskId"/> is null.</exception>
         </member>
+        <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.DeleteTaskAsync(System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Deletes a task the caller may see. Otherwise nothing happens.
+            </summary>
+            <param name="taskId">The task ID. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>A completed task.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="taskId"/> or <paramref name="context"/> is null.</exception>
+        </member>
         <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.ListTasksAsync(Voltaic.A2A.ListTasksRequest,System.Threading.CancellationToken)">
             <summary>
-            Lists copies of the stored tasks, ordered by task ID (ordinal). Filters by context ID, status, and
+            Lists copies of every stored task, ordered by task ID (ordinal). Filters by context ID, status, and
             status timestamp when set. The page size defaults to 100 and is at least 1; the page token is the
             zero-based offset of the first task on the page. History is trimmed to
             <see cref="P:Voltaic.A2A.ListTasksRequest.HistoryLength"/>, and artifacts are removed when
@@ -2514,6 +4157,40 @@
             <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
             <returns>One page of tasks, with the total count and the next page token (empty on the last page).</returns>
             <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the page token is not a non-negative integer.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.ListTasksAsync(Voltaic.A2A.ListTasksRequest,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Lists copies of the tasks the caller may see, with the same order, filters, and paging as
+            <see cref="M:Voltaic.A2A.InMemoryA2ATaskStore.ListTasksAsync(Voltaic.A2A.ListTasksRequest,System.Threading.CancellationToken)"/>.
+            </summary>
+            <param name="request">The list request. Null is treated as an empty request (no filters, first page).</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>One page of tasks, with the number of tasks the caller may see and the next page token (empty on the last page).</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="context"/> is null.</exception>
+            <exception cref="T:Voltaic.A2A.A2AProtocolException">Thrown with <see cref="F:Voltaic.A2A.A2AErrorCode.InvalidParams"/> when the page token is not a non-negative integer.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.ClaimMessageAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Claims a message ID for the caller's agent, tenant, and (with <see cref="P:Voltaic.A2A.InMemoryA2ATaskStore.ScopeToPrincipal"/>) principal.
+            </summary>
+            <param name="messageId">The client's message ID. Must not be null.</param>
+            <param name="taskId">The ID of the task the message belongs to. Must not be null.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>Null when the claim is granted; otherwise the task ID of the first claim.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when an argument is null.</exception>
+        </member>
+        <member name="M:Voltaic.A2A.InMemoryA2ATaskStore.ReleaseMessageAsync(System.String,System.String,Voltaic.A2A.A2ACallContext,System.Threading.CancellationToken)">
+            <summary>
+            Gives up a claim made with the same task ID.
+            </summary>
+            <param name="messageId">The client's message ID. Must not be null.</param>
+            <param name="taskId">The task ID the claim was made with.</param>
+            <param name="context">The call. Must not be null.</param>
+            <param name="token">Cancellation token for the operation (not observed; the operation is synchronous).</param>
+            <returns>A completed task.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="messageId"/> or <paramref name="context"/> is null.</exception>
         </member>
         <member name="T:Voltaic.A2A.ListTaskPushNotificationConfigRequest">
             <summary>
@@ -2940,6 +4617,12 @@
             <summary>
             Gets or sets the required schemes, mapping each scheme name (a key of <see cref="P:Voltaic.A2A.AgentCard.SecuritySchemes"/>)
             to the scopes it requires (empty when the scheme has no scopes). Null when no schemes are listed.
+            </summary>
+        </member>
+        <member name="T:Voltaic.A2A.SecurityRequirementJsonConverter">
+            <summary>
+            Writes the scopes of a scheme as the <c>{"list": [...]}</c> object the A2A specification defines, and reads that shape
+            and the bare array Voltaic 2.6.0 and earlier wrote.
             </summary>
         </member>
         <member name="T:Voltaic.A2A.SecurityScheme">
@@ -4099,6 +5782,21 @@
             <returns>A failed authentication result with status 403.</returns>
             <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="scope"/> is null or whitespace.</exception>
         </member>
+        <member name="T:Voltaic.Core.Base64UrlText">
+            <summary>
+            Base64url without padding (RFC 7515 section 2).
+            </summary>
+        </member>
+        <member name="M:Voltaic.Core.Base64UrlText.Decode(System.String)">
+            <summary>
+            Returns the bytes, or null when the text is not canonical unpadded base64url.
+            </summary>
+        </member>
+        <member name="T:Voltaic.Core.BoundedContent">
+            <summary>
+            Reads HTTP response bodies with a size limit.
+            </summary>
+        </member>
         <member name="T:Voltaic.Core.BoundedLineReader">
             <summary>
             Reads newline-delimited lines from a <see cref="T:System.IO.TextReader"/> with a bound on the UTF-8 size of each line, so a
@@ -4617,6 +6315,52 @@
             Converts the exception into a JSON-RPC error object.
             </summary>
             <returns>JSON-RPC error.</returns>
+        </member>
+        <member name="T:Voltaic.Core.IpAddressRange">
+            <summary>
+            An IP address or a CIDR range. IPv4-mapped IPv6 addresses are treated as IPv4. Host bits after the prefix are ignored.
+            Immutable.
+            </summary>
+        </member>
+        <member name="T:Voltaic.Core.JsonCanonicalizer">
+            <summary>
+            Writes JSON in the canonical form of RFC 8785 (JSON Canonicalization Scheme), so that equal documents have equal bytes
+            and can be hashed or signed: object members sorted by their UTF-16 names, numbers formatted as ECMAScript does, minimal
+            string escapes, and no white space. Thread-safe (stateless).
+            </summary>
+            <remarks>
+            Numbers are IEEE 754 doubles in this scheme, so integers beyond 2^53 lose precision. Send those as strings.
+            </remarks>
+        </member>
+        <member name="P:Voltaic.Core.JsonCanonicalizer.MaxDepth">
+            <summary>
+            Gets the deepest nesting that is accepted: 256 levels.
+            </summary>
+        </member>
+        <member name="M:Voltaic.Core.JsonCanonicalizer.Canonicalize(System.String)">
+            <summary>
+            Returns the canonical form of a JSON document.
+            </summary>
+            <param name="json">The JSON text. Must not be null.</param>
+            <returns>The canonical form as UTF-8 bytes.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="json"/> is null.</exception>
+            <exception cref="T:System.Text.Json.JsonException">Thrown when the text is not valid JSON, is nested deeper than <see cref="P:Voltaic.Core.JsonCanonicalizer.MaxDepth"/>, repeats a member name in one object, or contains an unpaired surrogate or a number outside the range of a double.</exception>
+        </member>
+        <member name="M:Voltaic.Core.JsonCanonicalizer.Canonicalize(System.ReadOnlyMemory{System.Byte})">
+            <summary>
+            Returns the canonical form of a JSON document.
+            </summary>
+            <param name="utf8Json">The JSON text as UTF-8 bytes, without a byte order mark.</param>
+            <returns>The canonical form as UTF-8 bytes.</returns>
+            <exception cref="T:System.Text.Json.JsonException">Thrown for the same reasons as by <see cref="M:Voltaic.Core.JsonCanonicalizer.Canonicalize(System.String)"/>, and when the bytes are not valid UTF-8.</exception>
+        </member>
+        <member name="M:Voltaic.Core.JsonCanonicalizer.Canonicalize(System.Text.Json.JsonElement)">
+            <summary>
+            Returns the canonical form of a JSON value.
+            </summary>
+            <param name="value">The value. Must not be undefined.</param>
+            <returns>The canonical form as UTF-8 bytes.</returns>
+            <exception cref="T:System.Text.Json.JsonException">Thrown for the same reasons as by <see cref="M:Voltaic.Core.JsonCanonicalizer.Canonicalize(System.String)"/>.</exception>
         </member>
         <member name="T:Voltaic.Core.JsonEmptyObject">
             <summary>
@@ -5190,6 +6934,7 @@
             </summary>
             <param name="token">Cancellation token for the operation.</param>
             <returns>A task that represents the asynchronous operation.</returns>
+            <exception cref="T:System.Net.Sockets.SocketException">Thrown when the listener cannot start, for example because the port is in use.</exception>
         </member>
         <member name="M:Voltaic.Core.JsonRpcServer.BroadcastNotificationAsync(System.String,System.Object,System.Threading.CancellationToken)">
             <summary>
@@ -5463,6 +7208,115 @@
             </summary>
             <param name="origin">The origin to test. May be null.</param>
             <returns>True for loopback origins; otherwise false.</returns>
+        </member>
+        <member name="T:Voltaic.Core.OutboundAddressException">
+            <summary>
+            Thrown when an <see cref="T:Voltaic.Core.OutboundAddressPolicy"/> refuses a connection. <see cref="T:System.Net.Http.HttpClient"/> wraps exceptions raised
+            while it connects, so this one is usually an inner exception; <see cref="M:Voltaic.Core.OutboundAddressPolicy.IsRefusal(System.Exception)"/> finds it.
+            </summary>
+        </member>
+        <member name="M:Voltaic.Core.OutboundAddressException.#ctor(System.String,System.String)">
+            <summary>
+            Initializes a new instance of the <see cref="T:Voltaic.Core.OutboundAddressException"/> class.
+            </summary>
+            <param name="host">The host name or address that was refused.</param>
+            <param name="message">Why it was refused.</param>
+        </member>
+        <member name="P:Voltaic.Core.OutboundAddressException.Host">
+            <summary>
+            Gets the host name or address that was refused. Never null.
+            </summary>
+        </member>
+        <member name="T:Voltaic.Core.OutboundAddressPolicy">
+            <summary>
+            Decides which addresses an application may connect to when someone else supplied the URL: a webhook, an agent or tool
+            server from a registry, a key set. It protects against server-side request forgery (SSRF), including host names that
+            resolve to an internal address and names that change their answer between the check and the connection (DNS rebinding).
+            </summary>
+            <remarks>
+            <para>
+            The default allows public unicast addresses only. These IPv4 ranges are refused: <c>0.0.0.0/8</c>,
+            <c>10.0.0.0/8</c>, <c>100.64.0.0/10</c>, <c>127.0.0.0/8</c>, <c>169.254.0.0/16</c>, <c>172.16.0.0/12</c>,
+            <c>192.0.0.0/24</c>, <c>192.0.2.0/24</c>, <c>192.88.99.0/24</c>, <c>192.168.0.0/16</c>, <c>198.18.0.0/15</c>,
+            <c>198.51.100.0/24</c>, <c>203.0.113.0/24</c>, <c>224.0.0.0/4</c>, and <c>240.0.0.0/4</c>. For IPv6, only
+            <c>2000::/3</c> is public, without <c>2001::/23</c>, <c>2001:db8::/32</c>, and <c>3fff::/20</c>. That leaves out
+            loopback, link-local, unique local, and multicast addresses.
+            </para>
+            <para>
+            An IPv6 address that carries an IPv4 address is judged by the IPv4 address: IPv4-mapped (<c>::ffff:0:0/96</c>),
+            IPv4-compatible (<c>::/96</c>), NAT64 (<c>64:ff9b::/96</c>), 6to4 (<c>2002::/16</c>), and Teredo (<c>2001::/32</c>,
+            where the server and the client address must both be allowed).
+            </para>
+            <para>
+            <see cref="M:Voltaic.Core.OutboundAddressPolicy.Allow(System.String)"/> adds networks, <see cref="M:Voltaic.Core.OutboundAddressPolicy.Block(System.String)"/> removes them, and a blocked network wins over an allowed one.
+            The instance can be shared, and changes apply to handlers that were already created. Thread-safe.
+            </para>
+            </remarks>
+        </member>
+        <member name="P:Voltaic.Core.OutboundAddressPolicy.AllowPublicAddresses">
+            <summary>
+            Gets or sets whether public unicast addresses are allowed. Default is true. Set it to false to allow only the
+            networks added with <see cref="M:Voltaic.Core.OutboundAddressPolicy.Allow(System.String)"/>.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.OutboundAddressPolicy.RequireHttps">
+            <summary>
+            Gets or sets whether only <c>https</c> and <c>wss</c> URLs are allowed. Default is false, which also allows
+            <c>http</c> and <c>ws</c>.
+            </summary>
+        </member>
+        <member name="M:Voltaic.Core.OutboundAddressPolicy.Allow(System.String)">
+            <summary>
+            Allows a network that the default refuses, for example your own private range.
+            </summary>
+            <param name="network">An address (<c>10.0.0.5</c>, <c>::1</c>) or a CIDR range (<c>10.1.0.0/16</c>, <c>fd00::/8</c>).</param>
+            <returns>This policy, so calls can be chained.</returns>
+            <exception cref="T:System.FormatException">Thrown when <paramref name="network"/> is not an address or a CIDR range.</exception>
+        </member>
+        <member name="M:Voltaic.Core.OutboundAddressPolicy.Block(System.String)">
+            <summary>
+            Refuses a network, even when it is public or allowed with <see cref="M:Voltaic.Core.OutboundAddressPolicy.Allow(System.String)"/>.
+            </summary>
+            <param name="network">An address (<c>198.41.0.4</c>) or a CIDR range (<c>10.1.2.0/24</c>).</param>
+            <returns>This policy, so calls can be chained.</returns>
+            <exception cref="T:System.FormatException">Thrown when <paramref name="network"/> is not an address or a CIDR range.</exception>
+        </member>
+        <member name="M:Voltaic.Core.OutboundAddressPolicy.IsAllowed(System.Net.IPAddress)">
+            <summary>
+            Returns whether the policy allows connections to an address.
+            </summary>
+            <param name="address">The address. Must not be null.</param>
+            <returns>True when it is allowed.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="address"/> is null.</exception>
+        </member>
+        <member name="M:Voltaic.Core.OutboundAddressPolicy.IsAllowed(System.Uri,System.String@)">
+            <summary>
+            Returns whether the policy allows a URL, as far as that can be told without resolving its host name: it must be
+            absolute, use an allowed scheme, carry no user information, and not name <c>localhost</c> or an address that is
+            refused. A host name that passes may still resolve to a refused address, so connect through
+            <see cref="M:Voltaic.Core.OutboundAddressPolicy.CreateHandler"/> as well.
+            </summary>
+            <param name="uri">The URL. Must not be null.</param>
+            <param name="reason">Why the URL is refused, or null when it is allowed. It does not repeat the URL.</param>
+            <returns>True when the URL is allowed.</returns>
+            <exception cref="T:System.ArgumentNullException">Thrown when <paramref name="uri"/> is null.</exception>
+        </member>
+        <member name="M:Voltaic.Core.OutboundAddressPolicy.CreateHandler">
+            <summary>
+            Creates an HTTP handler that enforces the policy. It resolves each host name itself and connects to the address it
+            checked; when a name has several addresses, the refused ones are skipped. Redirects are not followed and no proxy is
+            used, because either would move the connection out of the policy's reach. Use it with <see cref="T:System.Net.Http.HttpClient"/>, the
+            MCP clients that take a handler, and the A2A clients.
+            </summary>
+            <returns>A new handler, which the caller owns. Other settings may be changed; replacing its <see cref="P:System.Net.Http.SocketsHttpHandler.ConnectCallback"/> or turning on redirects or a proxy disables the protection.</returns>
+        </member>
+        <member name="M:Voltaic.Core.OutboundAddressPolicy.IsRefusal(System.Exception)">
+            <summary>
+            Returns whether an exception, or one inside it, is a refusal by an <see cref="T:Voltaic.Core.OutboundAddressPolicy"/> rather than a
+            network failure.
+            </summary>
+            <param name="exception">The exception. Null returns false.</param>
+            <returns>True for a refusal.</returns>
         </member>
         <member name="T:Voltaic.Core.ProgressTracker">
             <summary>
@@ -6239,11 +8093,6 @@
             Defines the source generated JSON serialization contract metadata for a given type.
             </summary>
         </member>
-        <member name="P:Voltaic.Core.VoltaicJsonContext.DictionaryStringListString">
-            <summary>
-            Defines the source generated JSON serialization contract metadata for a given type.
-            </summary>
-        </member>
         <member name="P:Voltaic.Core.VoltaicJsonContext.DictionaryStringJsonElement">
             <summary>
             Defines the source generated JSON serialization contract metadata for a given type.
@@ -6325,6 +8174,11 @@
             </summary>
         </member>
         <member name="P:Voltaic.Core.VoltaicJsonContext.ListJsonNode">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.VoltaicJsonContext.ListA2AJsonWebKey">
             <summary>
             Defines the source generated JSON serialization contract metadata for a given type.
             </summary>
@@ -6515,6 +8369,16 @@
             </summary>
         </member>
         <member name="P:Voltaic.Core.VoltaicJsonContext.Uri">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.VoltaicJsonContext.A2AJsonWebKey">
+            <summary>
+            Defines the source generated JSON serialization contract metadata for a given type.
+            </summary>
+        </member>
+        <member name="P:Voltaic.Core.VoltaicJsonContext.A2AJsonWebKeySet">
             <summary>
             Defines the source generated JSON serialization contract metadata for a given type.
             </summary>
@@ -9813,6 +11677,7 @@
             <param name="token">Cancellation token for the operation.</param>
             <returns>A task that represents the asynchronous operation.</returns>
             <exception cref="T:System.InvalidOperationException">Thrown when the server is already running.</exception>
+            <exception cref="T:System.Net.HttpListenerException">Thrown when the listener cannot start, for example because the port is in use or the host name needs a permission this process lacks.</exception>
         </member>
         <member name="M:Voltaic.Mcp.McpHttpServer.Stop">
             <summary>
@@ -14542,6 +16407,7 @@
             <param name="token">Cancellation token for the operation.</param>
             <returns>A task that represents the asynchronous operation.</returns>
             <exception cref="T:System.InvalidOperationException">Thrown when the server is already running.</exception>
+            <exception cref="T:System.Net.HttpListenerException">Thrown when the listener cannot start, for example because the port is in use or the host name needs a permission this process lacks.</exception>
         </member>
         <member name="M:Voltaic.Mcp.McpWebsocketsServer.Stop">
             <summary>

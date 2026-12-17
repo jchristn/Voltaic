@@ -9,6 +9,7 @@ namespace Voltaic.A2A
     /// One acceptable combination of security schemes: a request satisfies it by meeting every listed scheme.
     /// Instances are not thread-safe.
     /// </summary>
+    [JsonConverter(typeof(SecurityRequirementJsonConverter))]
     public class SecurityRequirement
     {
         /// <summary>

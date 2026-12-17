@@ -1,12 +1,8 @@
 namespace Voltaic.A2A
 {
     using System;
-    using System.Collections.Concurrent;
     using System.Collections.Generic;
-    using System.Diagnostics;
-    using System.Linq;
     using System.Net;
-    using System.Net.Http;
     using System.Text;
     using System.Threading;
     using System.Threading.Tasks;
@@ -26,37 +22,35 @@ namespace Voltaic.A2A
     /// </summary>
     public sealed partial class A2AHttpServer : IDisposable
     {
-        private static readonly byte[] _SsePrelude = Encoding.UTF8.GetBytes(": connected\n\n");
         private readonly string _Hostname;
         private readonly int _Port;
-        private readonly string _RpcPath;
-        private readonly IA2ATaskStore _TaskStore;
-        private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, TaskPushNotificationConfig>> _PushConfigs = new ConcurrentDictionary<string, ConcurrentDictionary<string, TaskPushNotificationConfig>>(StringComparer.Ordinal);
-        private readonly A2ATaskEventNotifier _Notifier = new A2ATaskEventNotifier();
-        private readonly A2ATaskGates _Gates = new A2ATaskGates();
+        private readonly A2AEndpoint _Endpoint;
         private HttpListener? _Listener;
         private CancellationTokenSource? _TokenSource;
         private Task? _ListenTask;
         private bool _IsDisposed;
         private OriginPolicy _OriginPolicy = new OriginPolicy();
         private readonly object _LifecycleLock = new object();
-        private readonly object _PushLock = new object();
-        private readonly Dictionary<string, Task> _PushTails = new Dictionary<string, Task>(StringComparer.Ordinal);
-        private readonly CancellationTokenSource _PushShutdown = new CancellationTokenSource();
-        private readonly HttpClient _PushClient;
-        private Func<Uri, bool>? _PushNotificationUrlValidator;
-        private int _PushNotificationTimeoutMs = 10000;
-        private int _PushNotificationMaxAttempts = 3;
-        private int _MaxRequestBodySize = 16 * 1024 * 1024;
-        private TimeSpan _AgentCardMaxAge = A2ACardCaching.DefaultMaxAge;
+
+        /// <summary>
+        /// Gets the endpoint that serves the requests. The operation methods and most settings of this class are the ones of
+        /// this endpoint.
+        /// </summary>
+        public A2AEndpoint Endpoint => _Endpoint;
 
         /// <summary>
         /// Gets or sets the public Agent Card, served without authentication at
         /// <see cref="A2AProtocol.AgentCardPath"/>. Its <c>capabilities</c> also gate server behavior:
         /// push notification methods require <c>pushNotifications</c>, and the extended card requires
-        /// <c>extendedAgentCard</c>. Set in the constructor; should not be set to null.
+        /// <c>extendedAgentCard</c>. Set in the constructor.
         /// </summary>
-        public AgentCard AgentCard { get; set; }
+        /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        public AgentCard AgentCard
+        {
+            get => Agent.Card;
+            set => Agent.Card = value;
+        }
 
         /// <summary>
         /// Gets or sets the extended Agent Card, returned by <c>GetExtendedAgentCard</c> and
@@ -64,14 +58,20 @@ namespace Voltaic.A2A
         /// <see cref="AgentCard"/> advertises <c>capabilities.extendedAgentCard</c>. Default is null, which returns
         /// <see cref="A2AErrorCode.ExtendedAgentCardNotConfigured"/> when the capability is advertised.
         /// </summary>
-        public AgentCard? ExtendedAgentCard { get; set; }
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        public AgentCard? ExtendedAgentCard
+        {
+            get => Agent.ExtendedCard;
+            set => Agent.ExtendedCard = value;
+        }
 
         /// <summary>
         /// Gets the agent handler that processes messages. Null until one is passed to the constructor or
         /// <see cref="RegisterHandler"/>; message and cancel requests fail with
         /// <see cref="A2AErrorCode.InternalError"/> while it is null.
         /// </summary>
-        public IA2AAgentHandler? Handler { get; private set; }
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        public IA2AAgentHandler? Handler => Agent.Handler;
 
         /// <summary>
         /// Gets or sets an optional asynchronous authentication handler. When set, every request that passes the
@@ -129,20 +129,17 @@ namespace Voltaic.A2A
         public bool RestrictToLoopbackClients { get; set; }
 
         /// <summary>
-        /// Gets or sets an optional validator for push notification webhook URLs, which replaces the built-in
-        /// server-side request forgery (SSRF) protection. When null (the default), a webhook URL must be absolute
-        /// <c>http</c> or <c>https</c> without user information, must not name <c>localhost</c> or a loopback,
-        /// private, link-local, carrier-grade NAT, or multicast IP literal, and is re-checked when the server
-        /// connects: if the host name resolves only to such addresses, delivery is refused (this also defeats DNS
-        /// rebinding). Redirects are never followed and no proxy is used. When set, the delegate alone decides:
-        /// return true to allow the URL (for example, an allowlist of webhook hosts, or loopback during local
-        /// development); connect-time address checks are then skipped. A URL that fails validation is rejected
-        /// with <see cref="A2AErrorCode.InvalidParams"/> when the configuration is created.
+        /// Gets or sets an optional validator for push notification webhook URLs, which replaces
+        /// <see cref="PushNotificationAddressPolicy"/>. When null (the default), the policy decides, both when the
+        /// configuration is created and when the server connects. When set, the delegate alone decides: return true to allow
+        /// the URL; connect-time address checks are then skipped. A URL that fails validation is rejected with
+        /// <see cref="A2AErrorCode.InvalidParams"/> when the configuration is created. Redirects are never followed and no
+        /// proxy is used.
         /// </summary>
         public Func<Uri, bool>? PushNotificationUrlValidator
         {
-            get => _PushNotificationUrlValidator;
-            set => _PushNotificationUrlValidator = value;
+            get => _Endpoint.PushNotificationUrlValidator;
+            set => _Endpoint.PushNotificationUrlValidator = value;
         }
 
         /// <summary>
@@ -152,12 +149,8 @@ namespace Voltaic.A2A
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is outside 1000 to 300000.</exception>
         public int PushNotificationTimeoutMs
         {
-            get => _PushNotificationTimeoutMs;
-            set
-            {
-                if (value < 1000 || value > 300000) throw new ArgumentOutOfRangeException(nameof(value), "The push notification timeout must be between 1000 and 300000 milliseconds.");
-                _PushNotificationTimeoutMs = value;
-            }
+            get => _Endpoint.PushNotificationTimeoutMs;
+            set => _Endpoint.PushNotificationTimeoutMs = value;
         }
 
         /// <summary>
@@ -168,12 +161,8 @@ namespace Voltaic.A2A
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is outside 1 to 10.</exception>
         public int PushNotificationMaxAttempts
         {
-            get => _PushNotificationMaxAttempts;
-            set
-            {
-                if (value < 1 || value > 10) throw new ArgumentOutOfRangeException(nameof(value), "The push notification attempt count must be between 1 and 10.");
-                _PushNotificationMaxAttempts = value;
-            }
+            get => _Endpoint.PushNotificationMaxAttempts;
+            set => _Endpoint.PushNotificationMaxAttempts = value;
         }
 
         /// <summary>
@@ -184,7 +173,11 @@ namespace Voltaic.A2A
         /// means 0.3). A version that is present but not in <see cref="A2AProtocol.SupportedVersions"/> is refused either
         /// way. The public Agent Card never needs a version.
         /// </summary>
-        public bool RequireVersionHeader { get; set; }
+        public bool RequireVersionHeader
+        {
+            get => _Endpoint.RequireVersionHeader;
+            set => _Endpoint.RequireVersionHeader = value;
+        }
 
         /// <summary>
         /// Gets or sets the maximum size in bytes of one request body. A larger body gets HTTP 413 with the binding's usual
@@ -194,12 +187,8 @@ namespace Voltaic.A2A
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is below 4096.</exception>
         public int MaxRequestBodySize
         {
-            get => _MaxRequestBodySize;
-            set
-            {
-                if (value < 4096) throw new ArgumentOutOfRangeException(nameof(value), "The maximum request body size must be at least 4096 bytes.");
-                _MaxRequestBodySize = value;
-            }
+            get => _Endpoint.MaxRequestBodySize;
+            set => _Endpoint.MaxRequestBodySize = value;
         }
 
         /// <summary>
@@ -212,8 +201,59 @@ namespace Voltaic.A2A
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
         public TimeSpan AgentCardMaxAge
         {
-            get => _AgentCardMaxAge;
-            set => _AgentCardMaxAge = A2ACardCaching.Validate(value);
+            get => _Endpoint.AgentCardMaxAge;
+            set => _Endpoint.AgentCardMaxAge = value;
+        }
+
+        /// <summary>
+        /// Gets or sets which addresses push notifications may be sent to. The default policy allows public addresses only. See
+        /// <see cref="A2AEndpoint.PushNotificationAddressPolicy"/>. Setting null restores the default policy.
+        /// </summary>
+        public OutboundAddressPolicy PushNotificationAddressPolicy
+        {
+            get => _Endpoint.PushNotificationAddressPolicy;
+            set => _Endpoint.PushNotificationAddressPolicy = value;
+        }
+
+        /// <summary>
+        /// Gets or sets a hook that runs before each attempt to send a push notification, for example to sign it. See
+        /// <see cref="A2AEndpoint.PushNotificationRequestHook"/>. Default is null.
+        /// </summary>
+        public Func<A2APushNotificationRequest, CancellationToken, Task>? PushNotificationRequestHook
+        {
+            get => _Endpoint.PushNotificationRequestHook;
+            set => _Endpoint.PushNotificationRequestHook = value;
+        }
+
+        /// <summary>
+        /// Gets or sets the store for push notification configurations. Default is a new
+        /// <see cref="InMemoryA2APushConfigStore"/>. Setting null restores that. Configure before <see cref="StartAsync"/>.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        public IA2APushConfigStore PushConfigStore
+        {
+            get => Agent.PushConfigStore;
+            set => Agent.PushConfigStore = value;
+        }
+
+        /// <summary>
+        /// Gets or sets whether a message with an ID the same caller already sent is recognized as a repeat. See
+        /// <see cref="A2AEndpoint.DeduplicateMessages"/>. Default is false.
+        /// </summary>
+        public bool DeduplicateMessages
+        {
+            get => _Endpoint.DeduplicateMessages;
+            set => _Endpoint.DeduplicateMessages = value;
+        }
+
+        /// <summary>
+        /// Occurs after each attempt to deliver a push notification. See
+        /// <see cref="A2AEndpoint.PushNotificationAttempted"/>. The sender is <see cref="Endpoint"/>.
+        /// </summary>
+        public event EventHandler<A2APushNotificationAttemptedEventArgs>? PushNotificationAttempted
+        {
+            add => _Endpoint.PushNotificationAttempted += value;
+            remove => _Endpoint.PushNotificationAttempted -= value;
         }
 
         /// <summary>
@@ -234,27 +274,31 @@ namespace Voltaic.A2A
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="hostname"/> is null, empty, or whitespace, or <paramref name="agentCard"/> is null.</exception>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
         public A2AHttpServer(string hostname, int port, AgentCard agentCard, IA2AAgentHandler? handler = null, IA2ATaskStore? taskStore = null, string rpcPath = "/a2a")
+            : this(new A2AEndpoint(new A2AAgent(String.Empty, agentCard, handler, taskStore)) { RpcPath = rpcPath, IsHosted = true }, hostname, port)
         {
-            VoltaicInstruments.EnsureCreated();
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="A2AHttpServer"/> class that serves an endpoint, for example one with
+        /// several agents, or one that an <see cref="A2AGrpcServer"/> serves too. The server does not dispose the endpoint, and
+        /// tasks keep running when the server stops.
+        /// </summary>
+        /// <param name="endpoint">The endpoint. Must not be null.</param>
+        /// <param name="hostname">The host name to listen on, as in the other constructor.</param>
+        /// <param name="port">The port to listen on, from 0 to 65535.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="endpoint"/> is null, or <paramref name="hostname"/> is null, empty, or whitespace.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
+        public A2AHttpServer(A2AEndpoint endpoint, string hostname, int port)
+        {
+            if (endpoint == null) throw new ArgumentNullException(nameof(endpoint));
             if (String.IsNullOrWhiteSpace(hostname)) throw new ArgumentNullException(nameof(hostname));
             if (port < 0 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
 
             _Hostname = hostname;
             _Port = port;
             RestrictToLoopbackClients = LoopbackAddresses.IsLoopbackHostname(hostname);
-            _RpcPath = NormalizePath(rpcPath);
-            AgentCard = agentCard ?? throw new ArgumentNullException(nameof(agentCard));
-            Handler = handler;
-            _TaskStore = taskStore ?? new InMemoryA2ATaskStore();
-            _PushClient = new HttpClient(new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                UseProxy = false,
-                ConnectCallback = ConnectToWebhookAsync
-            })
-            {
-                Timeout = System.Threading.Timeout.InfiniteTimeSpan
-            };
+            _Endpoint = endpoint;
+            _Endpoint.Log += OnEndpointLog;
         }
 
         /// <summary>
@@ -262,9 +306,10 @@ namespace Voltaic.A2A
         /// </summary>
         /// <param name="handler">The agent handler.</param>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="handler"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         public void RegisterHandler(IA2AAgentHandler handler)
         {
-            Handler = handler ?? throw new ArgumentNullException(nameof(handler));
+            Agent.Handler = handler ?? throw new ArgumentNullException(nameof(handler));
         }
 
         /// <summary>
@@ -294,6 +339,7 @@ namespace Voltaic.A2A
 
                 _TokenSource = CancellationTokenSource.CreateLinkedTokenSource(token);
                 _Listener = listener;
+                if (_Endpoint.IsHosted) _Endpoint.HostToken = _TokenSource.Token;
                 CancellationToken loopToken = _TokenSource.Token;
                 _ListenTask = Task.Run(() => ListenLoopAsync(listener, loopToken));
             }
@@ -319,6 +365,7 @@ namespace Voltaic.A2A
                 _Listener = null;
                 _TokenSource = null;
                 _ListenTask = null;
+                if (_Endpoint.IsHosted) _Endpoint.HostToken = null;
             }
 
             try
@@ -350,7 +397,8 @@ namespace Voltaic.A2A
         }
 
         /// <summary>
-        /// Stops the server and releases the listener. Safe to call more than once.
+        /// Stops the server and releases the listener, and the endpoint unless it was passed to the constructor. Safe to call
+        /// more than once.
         /// </summary>
         public void Dispose()
         {
@@ -361,9 +409,8 @@ namespace Voltaic.A2A
 
             Stop();
             _IsDisposed = true;
-            _PushShutdown.Cancel();
-            _PushClient.Dispose();
-            _PushShutdown.Dispose();
+            _Endpoint.Log -= OnEndpointLog;
+            if (_Endpoint.IsHosted) _Endpoint.Dispose();
         }
 
         private async Task ListenLoopAsync(HttpListener listener, CancellationToken token)
@@ -385,7 +432,7 @@ namespace Voltaic.A2A
         private async Task HandleRequestAsync(HttpListenerContext context, CancellationToken token)
         {
             string path = context.Request.Url?.AbsolutePath ?? "/";
-            VoltaicOperation? operation = HttpListenerTelemetry.StartRequest(context.Request, VoltaicTelemetryNames.ProtocolA2A, RouteOf(context.Request.HttpMethod, path, out string? _));
+            VoltaicOperation? operation = HttpListenerTelemetry.StartRequest(context.Request, VoltaicTelemetryNames.ProtocolA2A, _Endpoint.RouteOf(context.Request.HttpMethod, path));
             try
             {
                 await HandleRequestCoreAsync(context, token).ConfigureAwait(false);
@@ -396,25 +443,9 @@ namespace Voltaic.A2A
             }
         }
 
-        // The route template of a request for telemetry (never the raw path, which carries task IDs), and the A2A method
-        // an HTTP+JSON route serves (null for the Agent Card, the JSON-RPC endpoint, and unmatched paths).
-        private string RouteOf(string httpMethod, string path, out string? restMethod)
-        {
-            restMethod = null;
-            if (StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.AgentCardPath)) return A2AProtocol.AgentCardPath;
-            if (StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.ExtendedAgentCardPath))
-            {
-                restMethod = A2AProtocol.GetExtendedAgentCard;
-                return A2AProtocol.ExtendedAgentCardPath;
-            }
-
-            if (StringComparer.OrdinalIgnoreCase.Equals(path, _RpcPath)) return _RpcPath;
-            return A2ATelemetry.RestRouteOf(httpMethod, path, out restMethod);
-        }
-
         private async Task HandleRequestCoreAsync(HttpListenerContext context, CancellationToken token)
         {
-            VoltaicOperation? restOperation = null;
+            string path = context.Request.Url?.AbsolutePath ?? "/";
             try
             {
                 if (!HttpAccessGuard.IsRemoteAllowed(context.Request, RestrictToLoopbackClients))
@@ -434,7 +465,7 @@ namespace Voltaic.A2A
                     return;
                 }
 
-                AddCors(context);
+                HttpAccessGuard.ApplyCorsHeaders(context, EnableCors, CorsHeaders);
                 if (context.Request.HttpMethod == "OPTIONS")
                 {
                     context.Response.StatusCode = 204;
@@ -443,7 +474,7 @@ namespace Voltaic.A2A
                 }
 
                 AuthenticationResult? caller = null;
-                if (AuthenticationHandler != null && !IsPublicAgentCardRequest(context.Request))
+                if (AuthenticationHandler != null && !_Endpoint.IsPublicCardRequest(context.Request.HttpMethod, path))
                 {
                     AuthenticationResult auth = await AuthenticationHandler(context.Request).ConfigureAwait(false);
                     if (!auth.IsAuthenticated)
@@ -462,95 +493,78 @@ namespace Voltaic.A2A
                     caller = auth;
                 }
 
-                // Make the authenticated caller ambient so it is copied onto the A2ARequestContext built
-                // for the agent handler. Push(null) is a no-op-then-restore for unauthenticated paths.
-                using (A2ACallerContext.Push(caller))
-                {
-                    string path = context.Request.Url?.AbsolutePath ?? "/";
-
-                    if (context.Request.HttpMethod == "GET" && StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.AgentCardPath))
-                    {
-                        await SendAgentCardAsync(context, token).ConfigureAwait(false);
-                        return;
-                    }
-
-                    RouteOf(context.Request.HttpMethod, path, out string? restMethod);
-                    if (restMethod != null)
-                    {
-                        restOperation = StartBindingOperation(VoltaicTelemetryNames.TransportA2AHttpJson, restMethod);
-                        A2AProtocolException? refused = A2AVersionCheck.Check(RequestedVersion(context.Request), RequireVersionHeader, VoltaicTelemetryNames.TransportA2AHttpJson);
-                        if (refused != null) throw refused;
-                    }
-
-                    if (context.Request.HttpMethod == "GET" && StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.ExtendedAgentCardPath))
-                    {
-                        AgentCard extended = GetExtendedAgentCard();
-                        context.Response.AddHeader("Cache-Control", A2ACardCaching.PrivateCacheControl);
-                        await SendJsonAsync(context, extended, token).ConfigureAwait(false);
-                        return;
-                    }
-
-                    if (StringComparer.OrdinalIgnoreCase.Equals(path, _RpcPath))
-                    {
-                        await HandleJsonRpcAsync(context, token).ConfigureAwait(false);
-                        return;
-                    }
-
-                    if (await TryHandleRestAsync(context, path, token).ConfigureAwait(false))
-                    {
-                        return;
-                    }
-
-                    await SendTextAsync(context, 404, "Not found", token).ConfigureAwait(false);
-                }
-            }
-            catch (A2AStreamFailedException ex)
-            {
-                restOperation?.Fail(ex.Cause);
-                LogMessage($"A2A stream error: {ex.Message}");
-                context.Response.Abort();
+                A2AEndpointRequest request = CreateRequest(context.Request, path, caller);
+                await using A2AEndpointResponse response = await _Endpoint.HandleAsync(request, token).ConfigureAwait(false);
+                await SendAsync(context, response, token).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                restOperation?.Fail(ex);
-                LogMessage($"A2A request error: {ex.Message}");
-                if (context.Response.OutputStream.CanWrite)
+                // Once a stream has started there is no way to report an error but to break the connection off.
+                if (context.Response.SendChunked || token.IsCancellationRequested)
                 {
-                    await SendJsonErrorAsync(context, ex, null, token).ConfigureAwait(false);
+                    LogMessage($"A2A response error: {ex.Message}");
+                    context.Response.Abort();
+                    return;
                 }
-            }
-            finally
-            {
-                restOperation?.Dispose();
+
+                await using A2AEndpointResponse response = _Endpoint.RestError(ex);
+                await SendAsync(context, response, token).ConfigureAwait(false);
             }
         }
 
-        // Starts the A2A server operation for one request on a binding (rpc.method is a known A2A method or _OTHER).
-        internal static VoltaicOperation? StartBindingOperation(string transport, string? method)
+        private static A2AEndpointRequest CreateRequest(HttpListenerRequest source, string path, AuthenticationResult? caller)
         {
-            if (!VoltaicTelemetry.Enabled) return null;
-            string label = method != null && A2AProtocol.IsValidMethod(method) ? method : VoltaicTelemetryNames.OtherValue;
-            TagList tags = new TagList
+            A2AEndpointRequest request = new A2AEndpointRequest
             {
-                { VoltaicTelemetryNames.AttrProtocol, VoltaicTelemetryNames.ProtocolA2A },
-                { VoltaicTelemetryNames.AttrTransport, transport },
-                { VoltaicTelemetryNames.AttrRpcMethod, label }
+                Method = source.HttpMethod,
+                Path = path,
+                Query = source.Url?.Query ?? String.Empty,
+                Body = source.InputStream,
+                Caller = caller
             };
+            foreach (string? name in source.Headers.AllKeys)
+            {
+                if (name != null) request.Headers[name] = source.Headers[name] ?? String.Empty;
+            }
 
-            VoltaicOperation? operation = VoltaicOperation.Start(VoltaicInstruments.RpcServerDuration, VoltaicInstruments.RpcServerActive, "a2a " + label, ActivityKind.Internal, tags);
-            operation?.SetSpanTag(VoltaicTelemetryNames.AttrRpcSystem, transport == VoltaicTelemetryNames.TransportA2AGrpc ? "grpc" : "jsonrpc");
-            return operation;
+            return request;
         }
 
-        /// <summary>
-        /// Gets or sets the lifetime of a server that hosts this one without starting it (the gRPC server); null when there
-        /// is none.
-        /// </summary>
-        internal CancellationToken? HostToken { get; set; }
+        private async Task SendAsync(HttpListenerContext context, A2AEndpointResponse response, CancellationToken token)
+        {
+            context.Response.StatusCode = response.StatusCode;
+            foreach (KeyValuePair<string, string> header in response.Headers)
+            {
+                if (StringComparer.OrdinalIgnoreCase.Equals(header.Key, "Content-Type")) context.Response.ContentType = header.Value;
+                else context.Response.AddHeader(header.Key, header.Value);
+            }
 
-        // The token agent work runs on when it may outlive the request that started it: the running server's lifetime. Used
-        // in-process, without a running server, there is none and the caller's token is all there is.
-        private CancellationToken? ServerLifetime => _TokenSource?.Token ?? HostToken;
+            // With CORS on, the headers depend on the Origin, so a cache may not reuse a card that had none for a browser that
+            // sends one. ApplyCorsHeaders says so only when there is an Origin.
+            if (EnableCors && response.Headers.ContainsKey("ETag") && String.IsNullOrEmpty(context.Response.Headers["Vary"])) context.Response.AddHeader("Vary", "Origin");
+
+            if (response.Events != null) context.Response.SendChunked = true;
+            else if (response.Body.Length > 0) context.Response.ContentLength64 = response.Body.Length;
+            await response.WriteToAsync(context.Response.OutputStream, token).ConfigureAwait(false);
+            context.Response.Close();
+        }
+
+        private static async Task SendTextAsync(HttpListenerContext context, int statusCode, string text, CancellationToken token)
+        {
+            byte[] buffer = Encoding.UTF8.GetBytes(text);
+            context.Response.StatusCode = statusCode;
+            context.Response.ContentType = "text/plain";
+            context.Response.ContentLength64 = buffer.Length;
+            await context.Response.OutputStream.WriteAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false);
+            context.Response.Close();
+        }
+
+        private A2AAgent Agent => _Endpoint.SingleAgent ?? throw new InvalidOperationException("The server's endpoint resolves its agents, so there is no single agent to configure here.");
+
+        private void OnEndpointLog(object? sender, string message)
+        {
+            Log?.Invoke(this, message);
+        }
 
         private void LogMessage(string message)
         {

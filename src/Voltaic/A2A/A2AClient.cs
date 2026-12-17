@@ -19,6 +19,7 @@ namespace Voltaic.A2A
     {
         private readonly HttpClient _HttpClient;
         private readonly bool _OwnsHttpClient;
+        private int _MaxResponseSize = 1024 * 1024;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="A2ACardResolver"/> class.
@@ -61,9 +62,62 @@ namespace Voltaic.A2A
                 using HttpResponseMessage response = await _HttpClient.SendAsync(request, token).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
 
-                using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
                 AgentCard? card = await VoltaicJsonSerializer.DeserializeAsync<AgentCard>(stream, A2AJson.DefaultOptions, token).ConfigureAwait(false);
                 return card ?? throw new A2AProtocolException(A2AErrorCode.InvalidAgentResponse, "Agent Card response was empty or invalid.");
+            }
+            catch (Exception ex)
+            {
+                operation?.FailCall(ex, token);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Gets or sets the largest card <see cref="FetchAgentCardAsync"/> reads, in bytes. Default is 1 MiB (1048576 bytes).
+        /// Minimum is 1024.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is below 1024.</exception>
+        public int MaxResponseSize
+        {
+            get => _MaxResponseSize;
+            set => _MaxResponseSize = value >= 1024 ? value : throw new ArgumentOutOfRangeException(nameof(value), "The maximum response size must be at least 1024 bytes.");
+        }
+
+        /// <summary>
+        /// Fetches the public Agent Card from <paramref name="baseUrl"/> followed by <see cref="A2AProtocol.AgentCardPath"/>, and
+        /// returns it with the JSON that was received, its <c>ETag</c>, and its expiry. With a previous result the request is
+        /// conditional, and an unchanged card is not sent again.
+        /// </summary>
+        /// <param name="baseUrl">The agent's base URL, for example <c>https://agents.example.com</c>. A trailing slash is ignored. Must not be null, empty, or whitespace.</param>
+        /// <param name="previous">The result of an earlier fetch of the same URL. Null (the default) always downloads the card.</param>
+        /// <param name="token">Cancellation token for the operation.</param>
+        /// <returns>The card. Never null.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="baseUrl"/> is null, empty, or whitespace.</exception>
+        /// <exception cref="A2AProtocolException">Thrown with <see cref="A2AErrorCode.InvalidAgentResponse"/> when the response body is empty or not an Agent Card.</exception>
+        /// <exception cref="JsonException">Thrown when the response body is not valid JSON.</exception>
+        /// <exception cref="HttpRequestException">Thrown when the HTTP request fails, the server returns an error status, or the card is larger than <see cref="MaxResponseSize"/>.</exception>
+        /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is canceled.</exception>
+        public async Task<A2ACardFetchResult> FetchAgentCardAsync(string baseUrl, A2ACardFetchResult? previous = null, CancellationToken token = default)
+        {
+            if (String.IsNullOrWhiteSpace(baseUrl)) throw new ArgumentNullException(nameof(baseUrl));
+
+            using VoltaicOperation? operation = VoltaicOperation.StartClientCall(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AHttpJson, "GetAgentCard");
+            try
+            {
+                using HttpRequestMessage request = new HttpRequestMessage(HttpMethod.Get, baseUrl.TrimEnd('/') + A2AProtocol.AgentCardPath);
+                request.Headers.TryAddWithoutValidation(A2AProtocol.VersionHeader, A2AProtocol.ProtocolVersion);
+                if (!String.IsNullOrEmpty(previous?.ETag)) request.Headers.TryAddWithoutValidation("If-None-Match", previous.ETag);
+                VoltaicTraceContext.Inject(request);
+                using HttpResponseMessage response = await _HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                string? etag = response.Headers.ETag?.ToString();
+                DateTimeOffset? expiresAt = ExpiryOf(response);
+                if (previous != null && response.StatusCode == System.Net.HttpStatusCode.NotModified) return new A2ACardFetchResult(previous.Card, previous.Json, etag ?? previous.ETag, expiresAt, true);
+
+                response.EnsureSuccessStatusCode();
+                string json = Encoding.UTF8.GetString(await BoundedContent.ReadAsync(response, _MaxResponseSize, token).ConfigureAwait(false));
+                AgentCard? card = VoltaicJsonSerializer.Deserialize<AgentCard>(json, A2AJson.DefaultOptions);
+                return new A2ACardFetchResult(card ?? throw new A2AProtocolException(A2AErrorCode.InvalidAgentResponse, "Agent Card response was empty or invalid."), json, etag, expiresAt);
             }
             catch (Exception ex)
             {
@@ -81,6 +135,18 @@ namespace Voltaic.A2A
             {
                 _HttpClient.Dispose();
             }
+        }
+
+        private static DateTimeOffset? ExpiryOf(HttpResponseMessage response)
+        {
+            System.Net.Http.Headers.CacheControlHeaderValue? cache = response.Headers.CacheControl;
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            if (cache != null && (cache.NoCache || cache.NoStore)) return now;
+            if (cache?.MaxAge != null) return now + cache.MaxAge.Value - (response.Headers.Age ?? TimeSpan.Zero);
+
+            // Only the time between the server's own two dates counts, so clocks need not agree.
+            DateTimeOffset? expires = response.Content.Headers.Expires;
+            return expires == null ? null : now + (expires.Value - (response.Headers.Date ?? now));
         }
     }
 
@@ -321,7 +387,7 @@ namespace Voltaic.A2A
             request.Headers.TryAddWithoutValidation(A2AProtocol.VersionHeader, A2AProtocol.ProtocolVersion);
             using HttpResponseMessage response = await _HttpClient.SendAsync(request, token).ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
-            using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             return await VoltaicJsonSerializer.DeserializeAsync<AgentCard>(stream, A2AJson.DefaultOptions, token).ConfigureAwait(false)
                 ?? throw new A2AProtocolException(A2AErrorCode.InvalidAgentResponse, "Extended Agent Card response was empty or invalid.");
         }
@@ -368,7 +434,7 @@ namespace Voltaic.A2A
 
             // Read the JSON-RPC error body even when the status is not 2xx: some servers (including Voltaic before
             // 2.1.2) send JSON-RPC errors with 4xx statuses, and the error code is what callers need.
-            string responseJson = await httpResponse.Content.ReadAsStringAsync().ConfigureAwait(false);
+            string responseJson = await httpResponse.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             if (!httpResponse.IsSuccessStatusCode)
             {
                 ThrowIfJsonRpcErrorBody(responseJson);
@@ -408,7 +474,7 @@ namespace Voltaic.A2A
                 {
                     using (httpResponse)
                     {
-                        ThrowIfJsonRpcErrorBody(await httpResponse.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        ThrowIfJsonRpcErrorBody(await httpResponse.Content.ReadAsStringAsync(token).ConfigureAwait(false));
                         httpResponse.EnsureSuccessStatusCode();
                     }
                 }
@@ -418,7 +484,7 @@ namespace Voltaic.A2A
                 {
                     using (httpResponse)
                     {
-                        ThrowIfJsonRpcErrorBody(await httpResponse.Content.ReadAsStringAsync().ConfigureAwait(false));
+                        ThrowIfJsonRpcErrorBody(await httpResponse.Content.ReadAsStringAsync(token).ConfigureAwait(false));
                         throw new A2AProtocolException(A2AErrorCode.InvalidAgentResponse, "The agent answered a streaming request with JSON instead of an event stream.");
                     }
                 }
@@ -431,13 +497,13 @@ namespace Voltaic.A2A
 
             using HttpResponseMessage ownedResponse = httpResponse;
 
-            using Stream stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using Stream stream = await httpResponse.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             using StreamReader reader = new StreamReader(stream, Encoding.UTF8);
             StringBuilder data = new StringBuilder();
 
-            while (!token.IsCancellationRequested)
+            while (true)
             {
-                string? line = await reader.ReadLineAsync().ConfigureAwait(false);
+                string? line = await reader.ReadLineAsync(token).ConfigureAwait(false);
                 if (line == null)
                 {
                     yield break;
@@ -587,7 +653,7 @@ namespace Voltaic.A2A
         /// <exception cref="ObjectDisposedException">Thrown when the client has been disposed and it owns its <see cref="HttpClient"/>.</exception>
         public Task<SendMessageResponse> SendMessageAsync(SendMessageRequest request, CancellationToken token = default)
         {
-            return PostJsonAsync<SendMessageRequest, SendMessageResponse>("/message:send", request, token);
+            return PostJsonAsync<SendMessageRequest, SendMessageResponse>(PathOf(request?.Tenant, "/message:send"), request!, token);
         }
 
         /// <summary>
@@ -606,7 +672,7 @@ namespace Voltaic.A2A
         /// <exception cref="ObjectDisposedException">Thrown when the client has been disposed and it owns its <see cref="HttpClient"/>.</exception>
         public IAsyncEnumerable<StreamResponse> SendStreamingMessageAsync(SendMessageRequest request, CancellationToken token = default)
         {
-            return PostStreamingAsync("/message:stream", request, token);
+            return PostStreamingAsync(PathOf(request?.Tenant, "/message:stream"), request!, token);
         }
 
         /// <summary>
@@ -624,7 +690,7 @@ namespace Voltaic.A2A
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             string query = BuildQuery(QueryParameter("historyLength", request.HistoryLength?.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            return GetJsonAsync<AgentTask>($"/tasks/{Uri.EscapeDataString(request.Id)}{query}", token);
+            return GetJsonAsync<AgentTask>(PathOf(request.Tenant, $"/tasks/{Uri.EscapeDataString(request.Id)}{query}"), token);
         }
 
         /// <summary>
@@ -648,7 +714,7 @@ namespace Voltaic.A2A
                 QueryParameter("historyLength", request.HistoryLength?.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                 QueryParameter("statusTimestampAfter", request.StatusTimestampAfter?.ToUniversalTime().ToString("o", System.Globalization.CultureInfo.InvariantCulture)),
                 QueryParameter("includeArtifacts", request.IncludeArtifacts?.ToString().ToLowerInvariant()));
-            return GetJsonAsync<ListTasksResponse>($"/tasks{query}", token);
+            return GetJsonAsync<ListTasksResponse>(PathOf(request.Tenant, $"/tasks{query}"), token);
         }
 
         /// <summary>
@@ -667,7 +733,7 @@ namespace Voltaic.A2A
             if (request == null) throw new ArgumentNullException(nameof(request));
             Dictionary<string, object?> body = new Dictionary<string, object?>();
             if (request.Metadata != null) body["metadata"] = request.Metadata;
-            return PostJsonAsync<object, AgentTask>($"/tasks/{Uri.EscapeDataString(request.Id)}:cancel", body, token);
+            return PostJsonAsync<object, AgentTask>(PathOf(request.Tenant, $"/tasks/{Uri.EscapeDataString(request.Id)}:cancel"), body, token);
         }
 
         /// <summary>
@@ -688,7 +754,7 @@ namespace Voltaic.A2A
         public IAsyncEnumerable<StreamResponse> SubscribeToTaskAsync(SubscribeToTaskRequest request, CancellationToken token = default)
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
-            return PostStreamingAsync($"/tasks/{Uri.EscapeDataString(request.Id)}:subscribe", JsonEmptyObject.Instance, token);
+            return PostStreamingAsync(PathOf(request.Tenant, $"/tasks/{Uri.EscapeDataString(request.Id)}:subscribe"), JsonEmptyObject.Instance, token);
         }
 
         /// <summary>
@@ -706,7 +772,7 @@ namespace Voltaic.A2A
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             return PostJsonAsync<PushNotificationConfig, TaskPushNotificationConfig>(
-                $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs",
+                PathOf(request.Tenant, $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs"),
                 request.Config,
                 token);
         }
@@ -726,7 +792,7 @@ namespace Voltaic.A2A
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             return GetJsonAsync<TaskPushNotificationConfig>(
-                $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs/{Uri.EscapeDataString(request.ConfigId)}",
+                PathOf(request.Tenant, $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs/{Uri.EscapeDataString(request.ConfigId)}"),
                 token);
         }
 
@@ -745,7 +811,7 @@ namespace Voltaic.A2A
         {
             if (request == null) throw new ArgumentNullException(nameof(request));
             return GetJsonAsync<ListTaskPushNotificationConfigResponse>(
-                $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs",
+                PathOf(request.Tenant, $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs"),
                 token);
         }
 
@@ -766,7 +832,7 @@ namespace Voltaic.A2A
             using VoltaicOperation? operation = VoltaicOperation.StartClientCall(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AHttpJson, A2AProtocol.DeleteTaskPushNotificationConfig);
             try
             {
-                using HttpRequestMessage httpRequest = CreateRequest(HttpMethod.Delete, $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs/{Uri.EscapeDataString(request.ConfigId)}");
+                using HttpRequestMessage httpRequest = CreateRequest(HttpMethod.Delete, PathOf(request.Tenant, $"/tasks/{Uri.EscapeDataString(request.TaskId)}/pushNotificationConfigs/{Uri.EscapeDataString(request.ConfigId)}"));
                 using HttpResponseMessage response = await _HttpClient.SendAsync(httpRequest, token).ConfigureAwait(false);
                 await EnsureSuccessAsync(response, token).ConfigureAwait(false);
             }
@@ -789,7 +855,7 @@ namespace Voltaic.A2A
         /// <exception cref="ObjectDisposedException">Thrown when the client has been disposed and it owns its <see cref="HttpClient"/>.</exception>
         public Task<AgentCard> GetExtendedAgentCardAsync(GetExtendedAgentCardRequest request, CancellationToken token = default)
         {
-            return GetJsonAsync<AgentCard>(A2AProtocol.ExtendedAgentCardPath, token);
+            return GetJsonAsync<AgentCard>(PathOf(request?.Tenant, A2AProtocol.ExtendedAgentCardPath), token);
         }
 
         /// <summary>
@@ -808,6 +874,12 @@ namespace Voltaic.A2A
             {
                 _HttpClient.Dispose();
             }
+        }
+
+        // The specification's routes for a tenant start with it.
+        private static string PathOf(string? tenant, string path)
+        {
+            return String.IsNullOrEmpty(tenant) ? path : "/" + Uri.EscapeDataString(tenant) + path;
         }
 
         private async Task<TResult> GetJsonAsync<TResult>(string path, CancellationToken token)
@@ -829,7 +901,7 @@ namespace Voltaic.A2A
             using HttpRequestMessage request = CreateRequest(HttpMethod.Get, path);
             using HttpResponseMessage response = await _HttpClient.SendAsync(request, token).ConfigureAwait(false);
             await EnsureSuccessAsync(response, token).ConfigureAwait(false);
-            using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             return await VoltaicJsonSerializer.DeserializeAsync<TResult>(stream, A2AJson.DefaultOptions, token).ConfigureAwait(false)
                 ?? throw new A2AProtocolException(A2AErrorCode.InvalidAgentResponse, "REST response was empty or invalid.");
         }
@@ -855,7 +927,7 @@ namespace Voltaic.A2A
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
             using HttpResponseMessage response = await _HttpClient.SendAsync(request, token).ConfigureAwait(false);
             await EnsureSuccessAsync(response, token).ConfigureAwait(false);
-            using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             return await VoltaicJsonSerializer.DeserializeAsync<TResult>(stream, A2AJson.DefaultOptions, token).ConfigureAwait(false)
                 ?? throw new A2AProtocolException(A2AErrorCode.InvalidAgentResponse, "REST response was empty or invalid.");
         }
@@ -891,13 +963,13 @@ namespace Voltaic.A2A
 
             using HttpResponseMessage response = sent;
 
-            using Stream stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using Stream stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             using StreamReader reader = new StreamReader(stream, Encoding.UTF8);
             StringBuilder data = new StringBuilder();
 
-            while (!token.IsCancellationRequested)
+            while (true)
             {
-                string? line = await reader.ReadLineAsync().ConfigureAwait(false);
+                string? line = await reader.ReadLineAsync(token).ConfigureAwait(false);
                 if (line == null)
                 {
                     yield break;
@@ -937,7 +1009,7 @@ namespace Voltaic.A2A
 
             // HTTP+JSON errors are google.rpc.Status objects whose ErrorInfo reason names the A2A error (A2A v1.0
             // section 11.6); older Voltaic servers sent a JSON-RPC-style error body. Both become A2AProtocolException.
-            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            string body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             A2AProtocolException? protocolError = A2ARestErrors.Parse(body, (int)response.StatusCode);
             if (protocolError != null)
             {

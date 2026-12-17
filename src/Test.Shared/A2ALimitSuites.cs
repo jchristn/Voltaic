@@ -295,8 +295,8 @@ namespace Test.Shared
             TestAssert.Equal("working,a0,a1,completed", String.Join(",", received));
 
             DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-            while (A2AStreamSuites.CountOf(server, "_PushTails", "Count") > 0 && DateTime.UtcNow < deadline) await Task.Delay(10, ct).ConfigureAwait(false);
-            TestAssert.Equal(0, A2AStreamSuites.CountOf(server, "_PushTails", "Count"), "Nothing is kept for a webhook with no pending delivery.");
+            while (A2AStreamSuites.CountOf(server.Endpoint, "_PushTails", "Count") > 0 && DateTime.UtcNow < deadline) await Task.Delay(10, ct).ConfigureAwait(false);
+            TestAssert.Equal(0, A2AStreamSuites.CountOf(server.Endpoint, "_PushTails", "Count"), "Nothing is kept for a webhook with no pending delivery.");
         }
 
         private static async Task<HttpResponseMessage> GetAsync(A2ABindingFixture fixture, string url, string? ifNoneMatch, string? origin, CancellationToken ct)

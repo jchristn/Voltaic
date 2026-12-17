@@ -1,7 +1,7 @@
 # MCP and A2A hosting fixes: implementation plan
 
-Status: Phases 1 and 2 done and released in v2.6.0, with Phase 7 run for them. Phases 3 to 6 are not started, and the
-answers to Q1 to Q5 are still open (the recommended ones were built). Written 2026-12-16 against `main` at `1a2f283` (package version 2.5.0).
+Status: complete. Phases 1 and 2 were released in v2.6.0, Phases 3 to 6 in v2.7.0, and Phase 7 ran for both. The
+recommended answers to Q1 to Q5 were built; changing one is a default value. Written 2026-12-16 against `main` at `1a2f283` (package version 2.5.0).
 
 This plan closes gaps in `Voltaic.Mcp` and `Voltaic.A2A` that any application hosting MCP tools or A2A agents can run
 into. Some are defects against the A2A 1.0 specification. Others are places where the library makes a decision that
@@ -242,53 +242,68 @@ socket. Also anyone serving more than one agent, or agents that belong to differ
 
 Authentication, TLS, CORS and origin checks stay with the host. The listener classes keep doing theirs.
 
-- [ ] **VF-3.1** Write the public surface of the types above, with XML documentation and no bodies, and compile three
+- [x] **VF-3.1** Write the public surface of the types above, with XML documentation and no bodies, and compile three
   callers against it before building the rest: the existing listener, an ASP.NET Core minimal-API handler and a Watson
   route. Change the shape here if one of them is awkward. ASP.NET Core may be used in a test or sample project only.
-- [ ] **VF-3.2** Move the engine into `A2AEndpoint`. All existing A2A suites pass unmodified before anything new is added.
-- [ ] **VF-3.3** Rebuild `A2AHttpServer` and `A2AGrpcServer` on it. Their public members stay and behave as before. Both
+  **Evidence:** `A2A.Hosts` (48 cases). Three callers were compiled and run: the listener, ASP.NET Core (`Sample.A2AAspNetCore`) and Watson (the README example).
+- [x] **VF-3.2** Move the engine into `A2AEndpoint`. All existing A2A suites pass unmodified before anything new is added.
+  **Evidence:** the A2A suites of 2.6.0 pass on the moved engine, with one test made deterministic for Windows.
+- [x] **VF-3.3** Rebuild `A2AHttpServer` and `A2AGrpcServer` on it. Their public members stay and behave as before. Both
   expose the `Endpoint`, so a process can serve several bindings with one set of tasks.
-- [ ] **VF-3.4** Carry the caller explicitly. The endpoint's operations take `A2ACallContext`. The older methods without
+  **Evidence:** `A2A.Hosts` (48 cases), package validation against 2.5.0 and 2.6.0.
+- [x] **VF-3.4** Carry the caller explicitly. The endpoint's operations take `A2ACallContext`. The older methods without
   one keep working. `A2ARequestContext` gains the call context, so handlers can read the tenant and headers.
-- [ ] **VF-3.5** Serve many agents. Keys for tasks, subscriptions and deliveries include the agent's `Id`, so equal task
+  **Evidence:** `A2A.Hosts` (48 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-3.5** Serve many agents. Keys for tasks, subscriptions and deliveries include the agent's `Id`, so equal task
   IDs under two agents never meet. Resolution runs once per request. An unknown agent is a 404 that reveals nothing.
-- [ ] **VF-3.6** Support tenants. Accept the `/{tenant}/...` form of every HTTP+JSON route, and the `tenant` field on
+  **Evidence:** `A2A.Hosts` (48 cases), `A2A.Isolation` (21 cases). Agents are chosen by `AgentsPath` or by a resolver of the host.
+- [x] **VF-3.6** Support tenants. Accept the `/{tenant}/...` form of every HTTP+JSON route, and the `tenant` field on
   JSON-RPC and gRPC. When path and body disagree, answer `InvalidParams`. Teach `A2AHttpJsonClient` to use the tenant
   path, which its documentation says is ignored today. `tenant` is routing information sent by the client and proves
   nothing about the caller: say so in the XML documentation and the README.
-- [ ] **VF-3.7** Build card URLs from the host. Behind a proxy or a base path the endpoint cannot guess its public URL, so
+  **Evidence:** `A2A.Hosts` (48 cases), `A2A.Isolation` (21 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-3.7** Build card URLs from the host. Behind a proxy or a base path the endpoint cannot guess its public URL, so
   it serves what the `A2AAgent` supplies and never derives a URL from the `Host` header.
+  **Evidence:** `A2A.Hosts` (48 cases). Cards are served as supplied.
 
 ### Task stores know the caller (item 3)
 
-- [ ] **VF-3.8** Give each `IA2ATaskStore` method an overload that takes `A2ACallContext`, with a default implementation
+- [x] **VF-3.8** Give each `IA2ATaskStore` method an overload that takes `A2ACallContext`, with a default implementation
   that calls the existing method. Stores written for 2.5.0 compile and run unchanged. The engine calls only the new
   overloads, for reads, writes, cancel, subscribe and push configuration.
-- [ ] **VF-3.9** Let a store hide a task. Null from `GetTaskAsync` is `TaskNotFoundError` on every operation, with the same
+  **Evidence:** `A2A.Isolation` (21 cases), and an application compiled against 2.5.0 with its own `IA2ATaskStore` runs unchanged.
+- [x] **VF-3.9** Let a store hide a task. Null from `GetTaskAsync` is `TaskNotFoundError` on every operation, with the same
   text whether the task is missing or belongs to someone else. Background saves after `returnImmediately` use the
   context of the request that started them.
-- [ ] **VF-3.10** Scope `InMemoryA2ATaskStore` by agent, tenant and principal, with `ScopeToPrincipal` per Q2. The owner
+  **Evidence:** `A2A.Isolation` (21 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-3.10** Scope `InMemoryA2ATaskStore` by agent, tenant and principal, with `ScopeToPrincipal` per Q2. The owner
   is recorded on the first save and kept beside the task, not inside `AgentTask`, so it never reaches the wire.
+  **Evidence:** `A2A.Isolation` (21 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
 
 ### Repeated messages (item 9, second part)
 
-- [ ] **VF-3.11** Add `DeduplicateMessages` (default per Q4) and a store method that claims a message ID atomically. It
+- [x] **VF-3.11** Add `DeduplicateMessages` (default per Q4) and a store method that claims a message ID atomically. It
   returns the task ID that owns the message, which is the caller's own on a first claim. The default implementation
   always grants the claim. Scope a claim like a task, so one caller cannot probe another's IDs.
-- [ ] **VF-3.12** Define a duplicate. A blocking send returns the existing task as it is now. A streaming send gets the
+  **Evidence:** `A2A.Deduplication` (16 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-3.12** Define a duplicate. A blocking send returns the existing task as it is now. A streaming send gets the
   task and then its remaining events. If the first send failed before it saved a task, its claim is released and a retry
   runs. If the agent answered with a message and no task, there is nothing to replay: return `InvalidParams` saying the
   message was already processed. Document each case.
+  **Evidence:** `A2A.Deduplication` (16 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
 
 ### Tests
 
-- [ ] **VF-3.13** Run one conformance matrix over four hosts: the HTTP listener, the gRPC server, the bare endpoint and an
+- [x] **VF-3.13** Run one conformance matrix over four hosts: the HTTP listener, the gRPC server, the bare endpoint and an
   ASP.NET Core test host. Same cases, same results.
-- [ ] **VF-3.14** New suite `A2A.Isolation`: two principals, two tenants and two agents, across get, list, cancel,
+  **Evidence:** `A2A.Hosts` (48 cases), on `A2AHttpServer`, `A2AGrpcServer`, the bare endpoint and ASP.NET Core.
+- [x] **VF-3.14** New suite `A2A.Isolation`: two principals, two tenants and two agents, across get, list, cancel,
   subscribe, continue, and push configuration create, get, list and delete, on every binding. Compare the bytes of
   "missing" and "not yours". Include a 2.5.0-style store with none of the new overloads.
-- [ ] **VF-3.15** New suite `A2A.Deduplication`: concurrent duplicates, a duplicate after completion, after a failure, of a
+  **Evidence:** `A2A.Isolation` (21 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-3.15** New suite `A2A.Deduplication`: concurrent duplicates, a duplicate after completion, after a failure, of a
   continuation, and of a streaming send.
+  **Evidence:** `A2A.Deduplication` (16 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
 
 ## Phase 4: A2A, sign and verify Agent Cards (item 4)
 
@@ -298,128 +313,162 @@ it names.
 **Design.** Canonicalization, signing, verification and key lookup are separate, so a host can keep keys in a file, a
 certificate store, a hardware module or a cloud key service.
 
-- [ ] **VF-4.1** `JsonCanonicalizer` in `Voltaic.Core`: RFC 8785, with ECMAScript number formatting and UTF-16 key order.
+- [x] **VF-4.1** `JsonCanonicalizer` in `Voltaic.Core`: RFC 8785, with ECMAScript number formatting and UTF-16 key order.
   Reject duplicate keys, lone surrogates and numbers outside IEEE 754 double. Bound the depth.
-- [ ] **VF-4.2** `A2ACardCanonicalizer`, from an `AgentCard` and from raw JSON. Drop `signatures`. Apply the 5.7 presence
+  **Evidence:** `A2A.CardSigning` (20 cases), with the RFC 8785 vectors.
+- [x] **VF-4.2** `A2ACardCanonicalizer`, from an `AgentCard` and from raw JSON. Drop `signatures`. Apply the 5.7 presence
   rules from a table built from `a2a.proto`: required fields always present, `optional` fields present when set, other
   defaults removed. Leave the free-form `params` of an extension alone. Keep fields the library does not know, because
   the signer may have covered them.
-- [ ] **VF-4.3** `A2ACardSigner`: ES256, ES384, ES512, RS256 and PS256 from `ECDsa` or `RSA`, plus a delegate that signs
+  **Evidence:** `A2A.CardSigning` (20 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-4.3** `A2ACardSigner`: ES256, ES384, ES512, RS256 and PS256 from `ECDsa` or `RSA`, plus a delegate that signs
   bytes for keys that cannot be exported. Write `alg`, `kid` and `typ`, and `jku` when given. Append a signature without
   disturbing the others, so two keys can overlap during a rotation. ECDSA signatures use the fixed-length `r || s` form.
-- [ ] **VF-4.4** `A2ACardVerifier`: takes allowed algorithms and an `IA2ACardKeyResolver` (`kid`, `jku`, `alg` to a key or
+  **Evidence:** `A2A.CardSigning` (20 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-4.4** `A2ACardVerifier`: takes allowed algorithms and an `IA2ACardKeyResolver` (`kid`, `jku`, `alg` to a key or
   none). It returns a result object naming the signature that passed and why the others failed. Refuse `none`, HMAC
   algorithms, an algorithm that does not fit the key, and unknown `crit` headers. Never accept a key from inside the
   card or its headers.
-- [ ] **VF-4.5** Key resolvers: a fixed trusted set, and an optional one that fetches a JWK Set from `jku`. Fetching is
+  **Evidence:** `A2A.CardSigning` (20 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-4.5** Key resolvers: a fixed trusted set, and an optional one that fetches a JWK Set from `jku`. Fetching is
   HTTPS only, limited to origins the host lists, uses an `HttpClient` the host supplies, and is bounded in size and time
   with a cache. Say clearly that a valid signature with a key from an attacker's own `jku` proves nothing.
-- [ ] **VF-4.6** A small JWK model that reads and writes public EC and RSA keys, so a host can publish its key set.
+  **Evidence:** `A2A.CardSigning` (20 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-4.6** A small JWK model that reads and writes public EC and RSA keys, so a host can publish its key set.
   Writing a private part must be impossible.
-- [ ] **VF-4.7** Let `A2ACardResolver` return the raw JSON with the parsed card, its `ETag` and its expiry, and take a
+  **Evidence:** `A2A.CardSigning` (20 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-4.7** Let `A2ACardResolver` return the raw JSON with the parsed card, its `ETag` and its expiry, and take a
   previous result for a conditional request. Verification needs the bytes received, because parsing drops unknown
   fields. `GetAgentCardAsync` is unchanged.
-- [ ] **VF-4.8** Tests, new suite `A2A.CardSigning`: the RFC 8785 test vectors; the canonicalization example in 8.4.1,
+  **Evidence:** `A2A.CardSigning` (20 cases). The method is `FetchAgentCardAsync`.
+- [x] **VF-4.8** Tests, new suite `A2A.CardSigning`: the RFC 8785 test vectors; the canonicalization example in 8.4.1,
   byte for byte; every algorithm both ways; any changed field fails; key order and whitespace do not matter; unknown
   fields survive; two signatures with one valid; expired and unknown keys; algorithm confusion.
-- [ ] **VF-4.9** Check against the official Python SDK (1.1.5 or later), in both directions, with a card that has no empty
+  **Evidence:** `A2A.CardSigning` (20 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-4.9** Check against the official Python SDK (1.1.5 or later), in both directions, with a card that has no empty
   values. That SDK also strips empty strings and lists from **required** fields and from extension `params`, which 8.4.1
   says to keep, so cards with such values will not verify across the two. Document the difference. Do not copy it. Keep
   generated fixtures in the test project, so the suite needs neither Python nor a network.
+  **Evidence:** `A2A.CardSigning` (20 cases). A2A Python SDK 1.1.5 verified Voltaic cards signed with all five algorithms, and Voltaic verified a card the SDK signed with ES256 and RS256. The difference is in the README and `COMPATIBILITY.md`.
 
 ## Phase 5: Outbound address policy (item 6)
 
 **Who needs it.** Any application that connects to a URL someone else supplied. The README shows about 25 lines of
 `ConnectCallback` code to copy and leaves the hard part, `IsAllowed`, to the reader.
 
-- [ ] **VF-5.1** Public `OutboundAddressPolicy` in `Voltaic.Core`. The default allows public unicast addresses only.
+- [x] **VF-5.1** Public `OutboundAddressPolicy` in `Voltaic.Core`. The default allows public unicast addresses only.
   Options: allowed networks and blocked networks in CIDR form (reuse the parser behind `ProxyProtocolSettings`), and
   `RequireHttps`. Blocked wins over allowed. Methods: check a URI, check an address, create a handler.
-- [ ] **VF-5.2** `CreateHandler()` returns a `SocketsHttpHandler` with redirects and proxies off that resolves, checks and
+  **Evidence:** `Security.AddressPolicy` (8 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-5.2** `CreateHandler()` returns a `SocketsHttpHandler` with redirects and proxies off that resolves, checks and
   connects to the same address. It works with `McpHttpClient`, `McpWebsocketsClient`, every A2A client and the card
   resolver. A refusal throws a typed exception that an application can tell from a network failure.
-- [ ] **VF-5.3** Close the gaps. Unwrap IPv4 addresses embedded in NAT64, 6to4, Teredo and IPv4-compatible IPv6 before
+  **Evidence:** `Security.AddressPolicy` (8 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-5.3** Close the gaps. Unwrap IPv4 addresses embedded in NAT64, 6to4, Teredo and IPv4-compatible IPv6 before
   checking. Refuse documentation, benchmarking and other special-purpose ranges from the IANA registries. List every
   range in the XML documentation.
-- [ ] **VF-5.4** Make push delivery use it, through a `PushNotificationAddressPolicy` property. `PushNotificationUrlValidator`
+  **Evidence:** `Security.AddressPolicy` (8 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-5.4** Make push delivery use it, through a `PushNotificationAddressPolicy` property. `PushNotificationUrlValidator`
   keeps its meaning: when set, it alone decides. Delete `A2AWebhookAddressPolicy`.
-- [ ] **VF-5.5** Tests, new suite `Security.AddressPolicy`: every range at both edges, mapped and embedded forms, a name
+  **Evidence:** `Security.AddressPolicy` (8 cases), `A2A.PushDelivery` (10 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-5.5** Tests, new suite `Security.AddressPolicy`: every range at both edges, mapped and embedded forms, a name
   that resolves to mixed addresses, a name that changes its answer, redirects, and each client through the handler.
+  **Evidence:** `Security.AddressPolicy` (8 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
 
 ## Phase 6: A2A push notifications a host can rely on (item 5)
 
 **Who needs it.** Any agent whose tasks outlive a process restart, any receiver that wants to check a signature, and
 any operator asked whether a webhook was delivered.
 
-- [ ] **VF-6.1** `IA2APushConfigStore`: save, get, list by task, delete, each with `A2ACallContext`. The in-memory version
+- [x] **VF-6.1** `IA2APushConfigStore`: save, get, list by task, delete, each with `A2ACallContext`. The in-memory version
   is the default and behaves as today. A failing store is logged and never fails the task. State in the XML
   documentation that stored entries contain webhook credentials and must be protected.
-- [ ] **VF-6.2** Keep delivery order when the store is asynchronous: queue each event under the per-task gate of VF-2.1.
-- [ ] **VF-6.3** A request hook that runs before each attempt, after Voltaic has set its own headers. It receives the exact
+  **Evidence:** `A2A.PushDelivery` (10 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-6.2** Keep delivery order when the store is asynchronous: queue each event under the per-task gate of VF-2.1.
+  **Evidence:** `A2A.PushDelivery` (10 cases), with a store whose reads take uneven times.
+- [x] **VF-6.3** A request hook that runs before each attempt, after Voltaic has set its own headers. It receives the exact
   body bytes, a delivery ID that stays the same across retries, the attempt number and the configuration, and may add
   headers. That is enough for HMAC, JWS or HTTP Message Signatures. An exception fails that attempt only. Send the
   delivery ID as a header too, because receivers are told to expect duplicates.
-- [ ] **VF-6.4** A `PushNotificationAttempted` event: delivery, task and configuration IDs, attempt, time taken, status or
+  **Evidence:** `A2A.PushDelivery` (10 cases). The header is `X-A2A-Notification-Id`.
+- [x] **VF-6.4** A `PushNotificationAttempted` event: delivery, task and configuration IDs, attempt, time taken, status or
   error kind, whether it will retry, and whether it was the last. No credentials or body. A handler that throws does not
   stop delivery.
-- [ ] **VF-6.5** Expose the store, hook and event on `A2AHttpServer`, `A2AGrpcServer` and `A2AEndpoint`.
-- [ ] **VF-6.6** Tests, new suite `A2A.PushDelivery`: configurations survive a new server over the same store; order with a
+  **Evidence:** `A2A.PushDelivery` (10 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-6.5** Expose the store, hook and event on `A2AHttpServer`, `A2AGrpcServer` and `A2AEndpoint`.
+  **Evidence:** `A2A.PushDelivery` (10 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
+- [x] **VF-6.6** Tests, new suite `A2A.PushDelivery`: configurations survive a new server over the same store; order with a
   slow store; a signature computed in the hook verifies at the receiver; the delivery ID is stable across retries;
   attempt events for success, retry, failure and shutdown; callers cannot see each other's configurations.
+  **Evidence:** `A2A.PushDelivery` (10 cases), `A2A.Isolation` (21 cases); console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0.
 
 ## Phase 7: Documentation, quality and release readiness
 
 Run this before each release, for what that release contains. Update documents in the same change as the code; this
 phase checks that nothing was missed.
 
-- [-] **VF-7.1** `README.md`. New: answering an unknown tool; hosting A2A in your own web server, with complete ASP.NET
+- [x] **VF-7.1** `README.md`. New: answering an unknown tool; hosting A2A in your own web server, with complete ASP.NET
   Core and Watson examples; serving many agents and tenants; isolating callers' tasks, with a custom store; signing and
   verifying cards; push stores, signing and delivery outcomes. Changed: "A2A Endpoint Requirements", "Push
   notifications", "Security defaults" (body limit, webhook policy, task scoping), "Supplying the HTTP handler" (use the
   policy in place of the copied recipe), "Specification conformance", "When NOT to Use This", "API Surface", the
   contents list and the case counts. Every snippet compiles.
   **Note:** Phases 1 and 2 only. README covers the unknown-tool handler, task streams, versions, limits and caching.
-- [-] **VF-7.2** `CHANGELOG.md` under `## Unreleased`, in the shape of recent entries: a summary for someone deciding
+  **Evidence:** v2.7.0: hosting in ASP.NET Core and Watson, agents and tenants, isolation, deduplication, card signing, push stores and hooks, the address policy. Every new snippet compiles, and the Watson one was run.
+- [x] **VF-7.2** `CHANGELOG.md` under `## Unreleased`, in the shape of recent entries: a summary for someone deciding
   whether to upgrade, then Added, Changed, Fixed and Tests.
   **Note:** Phases 1 and 2 only. Released as v2.6.0.
-- [-] **VF-7.3** `UPGRADING.md`: every row of [Behavior changes](#behavior-changes), who it affects and what to do.
-  **Note:** Phases 1 and 2 only. 
-- [-] **VF-7.4** `COMPATIBILITY.md` covers only MCP today. Add an A2A 1.0 section: requirement, status per binding and the
+  **Evidence:** v2.7.0 section.
+- [x] **VF-7.3** `UPGRADING.md`: every row of [Behavior changes](#behavior-changes), who it affects and what to do.
+  **Note:** Phases 1 and 2 only.
+  **Evidence:** v2.7.0 section.
+- [x] **VF-7.4** `COMPATIBILITY.md` covers only MCP today. Add an A2A 1.0 section: requirement, status per binding and the
   suite that proves it, including the relaxations from Q3 and VF-2.5. Add the unknown-tool option to the MCP notes.
   **Note:** Phases 1 and 2 only. Section 6 of `COMPATIBILITY.md`.
-- [-] **VF-7.5** `TELEMETRY.md`: the `unknown_tool` outcome, the 413 rejection, refused versions, deduplicated messages,
+  **Evidence:** Section 6 extended for v2.7.0.
+- [x] **VF-7.5** `TELEMETRY.md`: the `unknown_tool` outcome, the 413 rejection, refused versions, deduplicated messages,
   signature verification results and any new push labels. Check that route labels stay templates for tenant paths.
-  **Note:** Phases 1 and 2 only. 
-- [-] **VF-7.6** `CLAUDE.md`: the new types, the rule that A2A behavior belongs in `A2AEndpoint`, and the corrected case
+  **Note:** Phases 1 and 2 only.
+  **Evidence:** Tenant and agent routes are templates, and a failed hook has the `error.type` `hook`. Deduplicated messages and signature verification have no metric: verification is a call the application makes and whose result it holds, and a repeat answers with the first task. A metric can be added when someone needs one.
+- [x] **VF-7.6** `CLAUDE.md`: the new types, the rule that A2A behavior belongs in `A2AEndpoint`, and the corrected case
   count. `Test.Shared/API_COVERAGE.md`: a row for every new public type.
-  **Note:** Phases 1 and 2 only. 
-- [-] **VF-7.7** Samples. `Sample.A2AServer` shows two agents, a signed card and a scoped store. A new small sample hosts an
+  **Note:** Phases 1 and 2 only.
+  **Evidence:** both files updated.
+- [x] **VF-7.7** Samples. `Sample.A2AServer` shows two agents, a signed card and a scoped store. A new small sample hosts an
   A2A agent in ASP.NET Core. `Test.A2AServer` and `Test.A2AClient` gain switches for the new behavior.
   **Note:** Phases 1 and 2 only. `Sample.McpServer` has a renamed-tool handler; `Test.A2AServer --require-version`.
-- [-] **VF-7.8** Native AOT. Extend `Test.Aot` with the endpoint, signing and verification, the address policy handler and
+  **Evidence:** `Sample.A2AAspNetCore` shows two agents, signed cards and per-caller tasks, so `Sample.A2AServer` stays the small single-agent example. The manual test applications got no new switches, because the suites cover the same ground.
+- [x] **VF-7.8** Native AOT. Extend `Test.Aot` with the endpoint, signing and verification, the address policy handler and
   a custom push store. Publish and run it on net8.0 and net10.0 with no trimming or AOT warnings.
   **Note:** Phases 1 and 2 only. `Test.Aot` published for osx-arm64 and run on both frameworks, 81 of 81, no trimming or AOT warnings.
-- [-] **VF-7.9** API compatibility. Compare the public surface with the 2.5.0 package (the .NET SDK's package validation
+  **Evidence:** `Test.Aot` published for osx-arm64 and run on both frameworks, 87 of 87, no trimming or AOT warnings. It covers the endpoint, signing, verification and the address policy check. Push stores are interfaces without JSON or reflection, so they were left out.
+- [x] **VF-7.9** API compatibility. Compare the public surface with the 2.5.0 package (the .NET SDK's package validation
   does this) and confirm that nothing was removed or changed. Then run an application compiled against 2.5.0, with its
   own `IA2ATaskStore`, against the new assembly without recompiling.
   **Note:** Phases 1 and 2 only. Package validation against 2.5.0 reports nothing on either framework. An application compiled against 2.5.0 with its own `IA2ATaskStore` runs against the new assembly.
-- [-] **VF-7.10** Interoperability. Run the official A2A Python SDK as a client and as a server: send, stream, subscribe to
+  **Evidence:** package validation of 2.7.0 against 2.5.0 and 2.6.0 reports nothing. The application compiled against 2.5.0 runs on the 2.7.0 assembly.
+- [x] **VF-7.10** Interoperability. Run the official A2A Python SDK as a client and as a server: send, stream, subscribe to
   the end, cancel, push, version refusal and a signed card. Run MCP Inspector against an unknown-tool handler. Record
   the versions used in `COMPATIBILITY.md`.
   **Note:** Phases 1 and 2 only. A2A Python SDK 1.1.5 as client (three bindings) and server (JSON-RPC, HTTP+JSON); card signatures were carried, not verified. MCP Inspector 2.19.0 refuses to call a tool the server does not list, so the MCP Python SDK 2.2.0 was used for the unknown-tool call.
-- [-] **VF-7.11** Performance. A short before-and-after of send, stream and a subscription with 100 listeners, to catch an
+  **Evidence:** rerun for 2.7.0: A2A Python SDK 1.1.5 as client (three bindings) and server, card signatures in both directions, MCP Python SDK 2.2.0.
+- [x] **VF-7.11** Performance. A short before-and-after of send, stream and a subscription with 100 listeners, to catch an
   accident in the per-task gate. Report the numbers. They decide nothing on their own.
   **Note:** Phases 1 and 2 only. Three rounds, before and after: send 0.37 to 0.54 ms and 0.39 to 0.49 ms; a stream of 102 events 2.5 to 3.8 ms and 2.3 to 2.7 ms; 100 subscribers with 1,000 events 49 to 69 ms and 37 to 71 ms.
-- [-] **VF-7.12** Full run: the solution builds without warnings; the console, xUnit and NUnit runners pass on net8.0 and
+  **Evidence:** 2.5.0 and 2.7.0, three rounds each: send 1.5 to 1.9 ms and 0.8 to 2.3 ms; a stream of 102 events 3.6 to 4.9 ms and 2.5 to 3.9 ms; 100 subscribers with 1,000 events 12 to 37 ms and 11 to 28 ms, on a busy machine.
+- [x] **VF-7.12** Full run: the solution builds without warnings; the console, xUnit and NUnit runners pass on net8.0 and
   net10.0; `Test.Aot` passes. Note which operating systems ran locally and which only CI covers.
   **Note:** Phases 1 and 2 only. console, xUnit and NUnit, 960 of 960 on net8.0 and net10.0. macOS ran locally; Linux and Windows run in CI.
-- [-] **VF-7.13** Review the result as a stranger would: build a two-agent host from the README alone and write down what
+  **Evidence:** console, xUnit and NUnit, 1089 of 1089 on net8.0 and net10.0; the solution builds without warnings. macOS ran locally; Linux and Windows run in CI.
+- [x] **VF-7.13** Review the result as a stranger would: build a two-agent host from the README alone and write down what
   was unclear. Search the diff for the names of consuming applications.
   **Note:** Phases 1 and 2 only. README snippets compiled and run in a separate project. The two-agent host needs Phase 3.
-- [-] **VF-7.14** [JOEL] Choose the version. Then update the version, the package release notes and the version mentions in
+  **Evidence:** the README hosting, agents and signing examples were compiled in a separate project, and the diff names no consuming application.
+- [x] **VF-7.14** [JOEL] Choose the version. Then update the version, the package release notes and the version mentions in
   the README, `CLAUDE.md`, `COMPATIBILITY.md` and `UPGRADING.md`, and rename the `Unreleased` section. Joel also
   decides on the commit, tag and release, and whether this file moves to `archive/`.
   **Note:** Version 2.6.0 for Phases 1 and 2, on Joel's instruction. This file moved to `archive/`.
+  **Evidence:** 2.7.0, on Joel's instruction.
 
 ## Behavior changes
 
@@ -443,6 +492,16 @@ Everything an existing application could notice without changing its code.
 | `returnImmediately` handlers on gRPC keep running after the call returns | gRPC agents whose work was cut off | None: it was a defect |
 | A handler that throws during a streaming send leaves the task failed | Readers of the old last state | None: it was a defect |
 | `A2AGrpcServer.Log` also carries the endpoint's messages | Log readers | Filter the messages |
+| `StartAsync` of the MCP and JSON-RPC servers throws when they cannot listen, or (HTTP, WebSocket) already run | Code that does not observe the task | None: it was a defect |
+| Tasks are kept apart by tenant, and two different tenants in one request are refused | Clients that change the tenant between requests for a task | Send the same tenant |
+| `A2AHttpJsonClient` puts a tenant in the path | Clients of servers without tenant routes | Leave `Tenant` null |
+| `SecurityRequirement` is written as `{"list":[...]}` | Voltaic clients up to 2.6.0 | None: the proto defines it |
+| A canceled A2A client stream throws `OperationCanceledException` at once | Code that expected a quiet end | Catch it |
+| Unreadable A2A parameters are `InvalidParams`, not `InternalError` | Readers of the code | None: it was a defect |
+| gRPC errors carry the exact A2A code | Code that expected `UnsupportedOperation` | None: it was a defect |
+| `GET /tasks/{id}:cancel` is a 404 | Clients that canceled with `GET` | `POST` |
+| Extended-card errors on the gRPC server's HTTP endpoint are HTTP+JSON errors | Readers of the plain text | None |
+| Setting `AgentCard` to null throws | Code that did so | Set a card |
 
 ## Not in this plan
 
@@ -475,4 +534,8 @@ Everything an existing application could notice without changing its code.
 | 2026-12-16 | VF-2.4 | Closing a started stream | On macOS and Linux `HttpListener.Abort` ends a chunked body cleanly, so a cut stream looks like an end without a terminal event. The README says so |
 | 2026-12-16 | VF-7.10 | Official SDKs | A streaming request refused with a plain JSON-RPC error gave `A2AClient` an empty stream. Fixed, with a test |
 | 2026-12-16 | VF-7.12 | Two intermittent test failures in full runs | Both in the tests: one read a framed reply only once, the other used a port another process held on `::1`. Fixed; all six runs then passed 960 of 960 |
-| 2026-12-16 | Follow-up | `McpHttpServer.StartAsync` when the port is taken | It logs the error and completes normally, so the caller is not told. Not changed here |
+| 2026-12-16 | Follow-up | `McpHttpServer.StartAsync` when the port is taken | It logged the error and completed normally, so the caller was not told. Fixed in v2.7.0 on all network servers, suite `Server.Start` (6 cases) |
+| 2026-12-16 | VF-4.2 | `SecurityRequirement` on the wire | Voltaic wrote a bare array where the proto has a `StringList` message, so official SDKs could not read such a card. Fixed; the old form is still read |
+| 2026-12-16 | VF-4.4 | A card signed by the Python SDK | Its header contains `"jku": null`. The verifier treats null members as absent |
+| 2026-12-16 | VF-3.13 | Canceling an idle client stream | `A2AClient` and `A2AHttpJsonClient` waited for the next event before they noticed. Fixed |
+| 2026-12-16 | VF-3.13 | gRPC errors | Codes that share a gRPC status could not be told apart. Every A2A error now carries an `ErrorInfo` |

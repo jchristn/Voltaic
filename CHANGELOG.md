@@ -1,5 +1,38 @@
 # Changelog
 
+## v2.7.0
+Host A2A agents inside any web server, serve several agents and tenants, keep callers' tasks apart, and sign and verify Agent Cards. MCP and JSON-RPC servers report a failed start. Existing code compiles and existing binaries load, but some servers will behave differently: [UPGRADING.md](UPGRADING.md#upgrading-to-v270) lists every change.
+
+### A2A hosting
+- `A2AEndpoint` serves Agent Cards, JSON-RPC, and HTTP+JSON without a listener. `HandleAsync` takes an `A2AEndpointRequest` and returns an `A2AEndpointResponse` with a body or a stream of events, so any web server can host it. `A2AHttpServer` and `A2AGrpcServer` now run on it, expose it as `Endpoint`, and have a constructor that takes one, so several servers can share their tasks. See the README's [Hosting A2A in your own web server](README.md#hosting-a2a-in-your-own-web-server).
+- Several agents on one endpoint: `A2AAgent`, `A2AAgentRegistry`, `IA2AAgentResolver`, and `AgentsPath`. `A2AAgent.ExtendedCardSelector` chooses the extended card per caller.
+- Tenants: every HTTP+JSON route also exists as `/{tenant}/...`, and the `tenant` field is read on every binding. `A2AHttpJsonClient` puts a request's `Tenant` in the path.
+- `A2ACallContext` (caller, tenant, agent, binding, version, headers) reaches agents as `A2ARequestContext.Call`, and task stores through new overloads on `IA2ATaskStore`. Stores written for earlier versions keep working.
+- `InMemoryA2ATaskStore` keeps the tasks of different principals apart (`ScopeToPrincipal`, default true). A task the caller may not see looks exactly like one that does not exist.
+- `DeduplicateMessages` (default false) runs a repeated `messageId` once and returns the first task.
+
+### A2A Agent Cards
+- `A2ACardSigner` signs cards with ES256, ES384, ES512, RS256, or PS256, from a key or through a signing function. `A2ACardVerifier` verifies them with keys from `A2ATrustedCardKeys`, `A2AJwksCardKeyResolver`, or your own `IA2ACardKeyResolver`. `A2AJsonWebKeySet` publishes public keys. See [Signed Agent Cards](README.md#signed-agent-cards).
+- `A2ACardCanonicalizer` gives the bytes a card signature covers, and `JsonCanonicalizer` in `Voltaic.Core` implements RFC 8785 for any JSON.
+- `A2ACardResolver.FetchAgentCardAsync` returns the card with its raw JSON, `ETag`, and expiry, and makes conditional requests.
+- `SecurityRequirement` is written in the specification's form (`{"schemes":{"oauth":{"list":["read"]}}}`), so official SDKs can read cards that have security requirements. The earlier bare array is still read.
+
+### Push notifications and outbound connections
+- `OutboundAddressPolicy` in `Voltaic.Core` refuses connections to addresses that are not public, with allowed and blocked ranges. `CreateHandler()` works with every HTTP and WebSocket client of Voltaic and checks the address it connects to. See [Refusing internal addresses](README.md#refusing-internal-addresses).
+- Push delivery uses it (`PushNotificationAddressPolicy`). It also refuses documentation, benchmarking, and reserved ranges, and IPv6 addresses that stand for a refused IPv4 address.
+- `IA2APushConfigStore` keeps webhook configurations across restarts, `PushNotificationRequestHook` can sign each delivery, and `PushNotificationAttempted` reports every attempt. Deliveries carry a stable ID in `X-A2A-Notification-Id`.
+
+### Fixed
+- `McpHttpServer`, `McpWebsocketsServer`, `McpTcpServer`, and `JsonRpcServer` throw from `StartAsync` when they cannot listen, for example because the port is taken. They used to log the error and return as if the server had run and stopped. Starting an `McpHttpServer` or `McpWebsocketsServer` that is already running throws `InvalidOperationException` and leaves it running.
+- Canceling an A2A client stream that is waiting for an event ends at once on `A2AClient` and `A2AHttpJsonClient`. It used to wait for the next event.
+- A2A request parameters that cannot be read are `InvalidParams` (HTTP 400, `-32602`). They used to be internal errors.
+- gRPC errors carry the A2A error code in `grpc-status-details-bin`, so `A2AGrpcClient` can tell apart errors that share a status, such as `TaskNotCancelable` and `UnsupportedOperation`.
+
+### Tests
+- New suites `A2A.Hosts`, `A2A.Isolation`, `A2A.Deduplication`, `A2A.CardSigning`, `A2A.PushDelivery`, `Security.AddressPolicy`, and `Server.Start`. The A2A suites run over `A2AHttpServer`, `A2AGrpcServer`, an endpoint without a server, and ASP.NET Core. 1089 cases pass on net8.0 and net10.0 through the console, xUnit, and NUnit runners.
+- Card signatures are checked against the official A2A Python SDK 1.1.5 in both directions.
+- New sample `Sample.A2AAspNetCore`.
+
 ## v2.6.0
 A2A 1.0 conformance fixes, and a way for MCP servers to answer calls to tools they no longer have. Existing code compiles and existing binaries load, but some A2A servers will behave differently: [UPGRADING.md](UPGRADING.md#upgrading-to-v260) lists every change.
 

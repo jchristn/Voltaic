@@ -95,6 +95,13 @@ namespace Test.Shared
                 A2AStreamSuites.Cases(),
                 A2AVersionSuites.Cases(),
                 A2ALimitSuites.Cases(),
+                A2AHostSuites.Cases(),
+                A2AIsolationSuites.Cases(),
+                A2ADeduplicationSuites.Cases(),
+                A2ACardSigningSuites.Cases(),
+                A2APushDeliverySuites.Cases(),
+                AddressPolicySuites.Cases(),
+                ServerStartSuites.Cases(),
                 TelemetrySuites.Cases(),
                 JsonTypeInfoSuites.Cases(),
             };

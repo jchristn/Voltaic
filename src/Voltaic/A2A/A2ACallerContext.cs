@@ -2,59 +2,40 @@ namespace Voltaic.A2A
 {
     using System;
     using System.Threading;
-    using Voltaic.Core;
 
     /// <summary>
-    /// Internal, request-scoped bridge that carries the authenticated caller's
-    /// <see cref="AuthenticationResult"/> from a server's authentication site to the point where the
-    /// <see cref="A2ARequestContext"/> handed to the agent handler is constructed.
-    /// <para>
-    /// The A2A gRPC server delegates to the A2A HTTP endpoint's public methods, so the authenticated
-    /// identity cannot be threaded through as a parameter without changing that public surface. This
-    /// <see cref="AsyncLocal{T}"/> flows the caller along the shared asynchronous request flow instead;
-    /// the constructed <see cref="A2ARequestContext"/> copies the identity onto itself so it survives
-    /// into the background handler task and the streaming loop, where the ambient scope no longer applies.
-    /// </para>
+    /// The call an agent handler is working for, ambient while it runs. An in-process operation the handler starts without a
+    /// context acts for that caller, so a handler cannot reach another caller's tasks by accident.
     /// </summary>
-    internal static class A2ACallerContext
+    internal sealed class A2ACallerContext
     {
-        private static readonly AsyncLocal<AuthenticationResult?> _Current = new AsyncLocal<AuthenticationResult?>();
+        private static readonly AsyncLocal<A2ACallerContext?> _Current = new AsyncLocal<A2ACallerContext?>();
+        private readonly A2AEndpoint _Endpoint;
+        private readonly A2ACallContext _Context;
 
-        /// <summary>Gets the authenticated caller for the current request flow, or null when unauthenticated.</summary>
-        public static AuthenticationResult? Current => _Current.Value;
-
-        /// <summary>
-        /// Makes the supplied authenticated caller ambient for the current asynchronous flow and returns a
-        /// token that restores the prior value when disposed. Pushing null is a safe no-op-then-restore for
-        /// unauthenticated request paths.
-        /// </summary>
-        /// <param name="caller">The authenticated caller, or null.</param>
-        /// <returns>An <see cref="IDisposable"/> that restores the previously ambient value when disposed.</returns>
-        public static IDisposable Push(AuthenticationResult? caller)
+        private A2ACallerContext(A2AEndpoint endpoint, A2ACallContext context)
         {
-            AuthenticationResult? prior = _Current.Value;
-            _Current.Value = caller;
-            return new Scope(prior);
+            _Endpoint = endpoint;
+            _Context = context;
         }
 
-        private sealed class Scope : IDisposable
+        /// <summary>
+        /// Makes a call ambient for the rest of the calling asynchronous method. It ends with that method.
+        /// </summary>
+        internal static void Set(A2AEndpoint endpoint, A2ACallContext context)
         {
-            private readonly AuthenticationResult? _Prior;
-            private bool _Disposed;
+            _Current.Value = new A2ACallerContext(endpoint, context);
+        }
 
-            public Scope(AuthenticationResult? prior)
-            {
-                _Prior = prior;
-            }
-
-            public void Dispose()
-            {
-                if (!_Disposed)
-                {
-                    _Current.Value = _Prior;
-                    _Disposed = true;
-                }
-            }
+        /// <summary>
+        /// The ambient call as another operation on an endpoint sees it, or null when there is none. Agent IDs and tenants mean
+        /// nothing on a different endpoint, so only the caller is carried over there.
+        /// </summary>
+        internal static A2ACallContext? CurrentFor(A2AEndpoint endpoint)
+        {
+            A2ACallerContext? current = _Current.Value;
+            if (current == null || current._Context.IsHost) return null;
+            return ReferenceEquals(current._Endpoint, endpoint) ? current._Context : new A2ACallContext { Caller = current._Context.Caller };
         }
     }
 }

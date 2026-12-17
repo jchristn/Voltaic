@@ -402,9 +402,12 @@ namespace Test.Shared
 
         private static async Task RestMidStreamFailureAsync(CancellationToken ct)
         {
+            // The agent fails once the first event has arrived: Windows drops what is still unsent when a connection is aborted.
+            TaskCompletionSource<bool> arrived = NewSignal();
             ScriptedAgent agent = new ScriptedAgent(async (context, queue, updater, token) =>
             {
                 await updater.StartAsync(token: token).ConfigureAwait(false);
+                await arrived.Task.WaitAsync(token).ConfigureAwait(false);
                 throw new InvalidOperationException("secret detail");
             });
             await using A2ABindingFixture fixture = await A2ABindingFixture.StartAsync("http+json", agent, ct).ConfigureAwait(false);
@@ -421,6 +424,7 @@ namespace Test.Shared
                     int read = await stream.ReadAsync(buffer, limit.Token).ConfigureAwait(false);
                     if (read == 0) break;
                     received += Encoding.UTF8.GetString(buffer, 0, read);
+                    if (received.Contains("WORKING", StringComparison.Ordinal)) arrived.TrySetResult(true);
                 }
             }
             catch (Exception ex) when (ex is System.IO.IOException || ex is HttpRequestException)
@@ -563,10 +567,10 @@ namespace Test.Shared
             ScriptedAgent agent = new ScriptedAgent(async (context, queue, updater, token) => await updater.CompleteAsync(token: token).ConfigureAwait(false));
             using A2AHttpServer server = new A2AHttpServer("localhost", TestPorts.GetFreePort(), A2ABindingFixture.CreateCard("http://localhost"), agent);
             for (int i = 0; i < 50; i++) await server.SendMessageAsync(A2ABindingFixture.Request("go"), false, ct).ConfigureAwait(false);
-            TestAssert.Equal(0, CountOf(server, "_Gates", "Count"), "No gate is kept after the tasks finish.");
+            TestAssert.Equal(0, CountOf(server.Endpoint, "_Gates", "Count"), "No gate is kept after the tasks finish.");
         }
 
-        // The size of a private collection of the server, read by reflection: what is kept per task is not visible in the
+        // The size of a private collection of the endpoint, read by reflection: what is kept per task is not visible in the
         // public API.
         internal static int CountOf(object owner, string field, string property)
         {

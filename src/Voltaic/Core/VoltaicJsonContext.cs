@@ -106,6 +106,8 @@ namespace Voltaic.Core
     [JsonSerializable(typeof(Voltaic.A2A.OAuthFlows), TypeInfoPropertyName = "A2AOAuthFlows")]
     [JsonSerializable(typeof(Voltaic.A2A.OpenIdConnectSecurityScheme), TypeInfoPropertyName = "A2AOpenIdConnectSecurityScheme")]
     [JsonSerializable(typeof(Voltaic.A2A.Part), TypeInfoPropertyName = "A2APart")]
+    [JsonSerializable(typeof(Voltaic.A2A.A2AJsonWebKey), TypeInfoPropertyName = "A2AJsonWebKey")]
+    [JsonSerializable(typeof(Voltaic.A2A.A2AJsonWebKeySet), TypeInfoPropertyName = "A2AJsonWebKeySet")]
     [JsonSerializable(typeof(Voltaic.A2A.PushNotificationConfig), TypeInfoPropertyName = "A2APushNotificationConfig")]
     [JsonSerializable(typeof(Voltaic.A2A.SecurityRequirement), TypeInfoPropertyName = "A2ASecurityRequirement")]
     [JsonSerializable(typeof(Voltaic.A2A.SecurityScheme), TypeInfoPropertyName = "A2ASecurityScheme")]

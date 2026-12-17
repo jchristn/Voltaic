@@ -78,52 +78,12 @@ namespace Voltaic.Core
 
             foreach (string entry in _TrustedProxies)
             {
-                if (Matches(entry, address)) return true;
+                if (IpAddressRange.TryParse(entry)?.Contains(address) == true) return true;
             }
 
             return false;
         }
 
         #endregion
-
-
-        #region Private-Methods
-
-        private static bool Matches(string entry, IPAddress address)
-        {
-            if (String.IsNullOrWhiteSpace(entry)) return false;
-            string text = entry.Trim();
-            int prefix = -1;
-            int slash = text.IndexOf('/');
-            if (slash >= 0)
-            {
-                if (!Int32.TryParse(text.Substring(slash + 1), out prefix)) return false;
-                text = text.Substring(0, slash);
-            }
-
-            if (!IPAddress.TryParse(text, out IPAddress? network)) return false;
-            if (network.IsIPv4MappedToIPv6) network = network.MapToIPv4();
-            if (network.AddressFamily != address.AddressFamily) return false;
-
-            byte[] a = address.GetAddressBytes();
-            byte[] n = network.GetAddressBytes();
-            int bits = a.Length * 8;
-            if (prefix < 0) prefix = bits;
-            if (prefix > bits) return false;
-
-            int full = prefix / 8;
-            for (int i = 0; i < full; i++)
-            {
-                if (a[i] != n[i]) return false;
-            }
-
-            int rest = prefix % 8;
-            if (rest == 0) return true;
-            int mask = 0xFF << (8 - rest) & 0xFF;
-            return (a[full] & mask) == (n[full] & mask);
-        }
-
-        #endregion
-
     }
 }

@@ -142,11 +142,12 @@ namespace Voltaic.A2A
             }
 
             string message = Uri.UnescapeDataString(GetGrpcHeader(response, "grpc-message") ?? "gRPC request failed.");
-            throw DecodeVersionError(GetGrpcHeader(response, StatusDetailsTrailer), message) ?? new A2AProtocolException(FromGrpcStatus(status), message);
+            throw DecodeError(GetGrpcHeader(response, StatusDetailsTrailer), message) ?? new A2AProtocolException(FromGrpcStatus(status), message);
         }
 
         public static int ToGrpcStatus(Exception ex)
         {
+            if (ex is A2AAgentNotFoundException) return 5;
             if (ex is A2AProtocolException protocolException)
             {
                 return protocolException.ErrorCode switch

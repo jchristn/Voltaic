@@ -661,20 +661,33 @@ namespace Voltaic.Mcp
         /// <param name="token">Cancellation token for the operation.</param>
         /// <returns>A task that represents the asynchronous operation.</returns>
         /// <exception cref="InvalidOperationException">Thrown when the server is already running.</exception>
+        /// <exception cref="HttpListenerException">Thrown when the listener cannot start, for example because the port is in use or the host name needs a permission this process lacks.</exception>
         public async Task StartAsync(CancellationToken token = default)
         {
+            if (_Listener?.IsListening == true) throw new InvalidOperationException("Server is already started.");
+            HttpListener listener = new HttpListener();
             try
             {
-                _Listener = new HttpListener();
                 // The root prefix covers every path; each endpoint path is added once (an endpoint at / needs none).
-                _Listener.Prefixes.Add($"http://{_Hostname}:{_Port}/");
+                listener.Prefixes.Add($"http://{_Hostname}:{_Port}/");
                 HashSet<string> endpointPaths = new HashSet<string>(StringComparer.Ordinal);
                 foreach (string endpoint in new[] { _RpcPath, _EventsPath, _McpPath })
                 {
                     string trimmed = (endpoint ?? String.Empty).TrimEnd('/');
-                    if (trimmed.Length > 0 && endpointPaths.Add(trimmed)) _Listener.Prefixes.Add($"http://{_Hostname}:{_Port}{trimmed}/");
+                    if (trimmed.Length > 0 && endpointPaths.Add(trimmed)) listener.Prefixes.Add($"http://{_Hostname}:{_Port}{trimmed}/");
                 }
-                _Listener.Start();
+                listener.Start();
+            }
+            catch (Exception ex)
+            {
+                LogMessage($"Server could not start: {ex.Message}");
+                listener.Close();
+                throw;
+            }
+
+            _Listener = listener;
+            try
+            {
                 _TokenSource = CancellationTokenSource.CreateLinkedTokenSource(token);
 
                 // Start session cleanup task

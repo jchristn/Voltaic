@@ -12,14 +12,15 @@ namespace Voltaic.A2A
         public const string StatusDetailsTrailer = "grpc-status-details-bin";
 
         /// <summary>
-        /// The <c>grpc-status-details-bin</c> value of an error, or null. Only a refused version has one: its status is
-        /// shared with other errors, and the client needs the supported versions.
+        /// The <c>grpc-status-details-bin</c> value of an error, or null. Errors the A2A specification defines have one,
+        /// because several of them share a status, and a refused version also names the supported versions.
         /// </summary>
         public static string? EncodeStatusDetails(Exception ex, string message)
         {
-            if (!(ex is A2AProtocolException error) || error.ErrorCode != A2AErrorCode.VersionNotSupported) return null;
+            string? reason = ex is A2AProtocolException known ? A2ARestErrors.Reason(known.ErrorCode) : null;
+            if (reason == null || !(ex is A2AProtocolException error)) return null;
 
-            GrpcWire.RpcErrorInfo info = new GrpcWire.RpcErrorInfo { Reason = A2ARestErrors.Reason(error.ErrorCode), Domain = A2ARestErrors.Domain };
+            GrpcWire.RpcErrorInfo info = new GrpcWire.RpcErrorInfo { Reason = reason, Domain = A2ARestErrors.Domain };
             foreach (KeyValuePair<string, string> item in A2ARestErrors.Metadata(error)) info.Metadata[item.Key] = item.Value;
             GrpcWire.RpcStatus status = new GrpcWire.RpcStatus { Code = ToGrpcStatus(ex), Message = message };
             status.Details.Add(new Any { TypeUrl = A2ARestErrors.ErrorInfoType, Value = info.ToByteString() });
@@ -27,9 +28,9 @@ namespace Voltaic.A2A
         }
 
         /// <summary>
-        /// Reads a refused version from <c>grpc-status-details-bin</c>. Returns null for any other or unreadable value.
+        /// Reads the A2A error from <c>grpc-status-details-bin</c>. Returns null for an unknown or unreadable value.
         /// </summary>
-        public static A2AProtocolException? DecodeVersionError(string? details, string message)
+        public static A2AProtocolException? DecodeError(string? details, string message)
         {
             if (String.IsNullOrEmpty(details)) return null;
             try
@@ -39,7 +40,9 @@ namespace Voltaic.A2A
                 {
                     if (detail.TypeUrl != A2ARestErrors.ErrorInfoType) continue;
                     GrpcWire.RpcErrorInfo info = GrpcWire.RpcErrorInfo.Parser.ParseFrom(detail.Value);
-                    if (A2ARestErrors.FromReason(info.Reason) != A2AErrorCode.VersionNotSupported) continue;
+                    A2AErrorCode? code = A2ARestErrors.FromReason(info.Reason);
+                    if (code == null) continue;
+                    if (code != A2AErrorCode.VersionNotSupported) return new A2AProtocolException(code.Value, message);
                     string versions = info.Metadata.TryGetValue(A2AVersionCheck.DataKey, out string? value) ? value : String.Empty;
                     return A2AVersionCheck.Error(message, versions.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList());
                 }

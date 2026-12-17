@@ -7,6 +7,7 @@ namespace Test.Aot
     using System.Net;
     using System.Net.Http;
     using System.Net.Sockets;
+    using System.Security.Cryptography;
     using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
@@ -51,6 +52,7 @@ namespace Test.Aot
             await Scenario("MCP over Streamable HTTP", McpHttpAsync).ConfigureAwait(false);
             await Scenario("MCP stateless HTTP (2026-07-28)", McpStatelessAsync).ConfigureAwait(false);
             await Scenario("A2A JSON-RPC, HTTP+JSON, and gRPC", A2AAsync).ConfigureAwait(false);
+            await Scenario("A2A endpoint, signed cards, and address policy", A2AEndpointAsync).ConfigureAwait(false);
             await Scenario("Application JSON options", ApplicationOptionsAsync).ConfigureAwait(false);
 
             Console.WriteLine();
@@ -350,6 +352,44 @@ namespace Test.Aot
 
             server.Stop();
             grpcServer.Stop();
+        }
+
+        private static async Task A2AEndpointAsync()
+        {
+            AgentCard card = new AgentCard
+            {
+                Name = "Signed agent",
+                Description = "Served without a listener.",
+                Version = "1.0.0",
+                SupportedInterfaces = new List<AgentInterface> { new AgentInterface { Url = "https://agent.example.com/a2a", ProtocolBinding = "JSONRPC", ProtocolVersion = A2AProtocol.ProtocolVersion } },
+                SecurityRequirements = new List<SecurityRequirement> { new SecurityRequirement { Schemes = new Dictionary<string, List<string>> { { "oauth", new List<string> { "read" } } } } },
+                DefaultInputModes = new List<string> { "text/plain" },
+                DefaultOutputModes = new List<string> { "text/plain" }
+            };
+            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            await A2ACardSigner.FromEcdsa("k1", key, "https://agent.example.com/jwks.json").SignAsync(card).ConfigureAwait(false);
+
+            using A2AEndpoint endpoint = new A2AEndpoint(new A2AAgentRegistry().Add(new A2AAgent("echo", card, new EchoAgent()))) { AgentsPath = "/agents", DeduplicateMessages = true };
+            await using A2AEndpointResponse cardResponse = await endpoint.HandleAsync(new A2AEndpointRequest { Method = "GET", Path = "/agents/echo/.well-known/agent-card.json" }).ConfigureAwait(false);
+            string json = System.Text.Encoding.UTF8.GetString(cardResponse.Body.Span);
+            Check("card from the endpoint", cardResponse.StatusCode == 200, json);
+
+            A2AJsonWebKeySet keys = A2AJsonWebKeySet.Parse(new A2AJsonWebKeySet { Keys = new List<A2AJsonWebKey> { A2AJsonWebKey.FromEcdsa("k1", key) } }.ToJson());
+            A2ACardVerifier verifier = new A2ACardVerifier(new A2ATrustedCardKeys(keys.Keys.ToArray()));
+            A2ACardVerificationResult verified = await verifier.VerifyAsync(json).ConfigureAwait(false);
+            Check("card signature", verified.IsValid, verified.Error);
+            Check("changed card is refused", !(await verifier.VerifyAsync(json.Replace("Signed agent", "Other agent", StringComparison.Ordinal)).ConfigureAwait(false)).IsValid);
+
+            string body = "{\"message\":{\"role\":\"ROLE_USER\",\"messageId\":\"m1\",\"parts\":[{\"text\":\"hi\"}]}}";
+            using System.IO.MemoryStream output = new System.IO.MemoryStream();
+            await using A2AEndpointResponse stream = await endpoint.HandleAsync(new A2AEndpointRequest { Method = "POST", Path = "/agents/echo/acme/message:stream", Body = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(body)) }).ConfigureAwait(false);
+            await stream.WriteToAsync(output).ConfigureAwait(false);
+            Check("stream from the endpoint", System.Text.Encoding.UTF8.GetString(output.ToArray()).Contains("TASK_STATE_COMPLETED", StringComparison.Ordinal));
+            A2ACallContext acme = new A2ACallContext { AgentId = "echo", Tenant = "acme" };
+            Check("task of the tenant", (await endpoint.ListTasksAsync(new ListTasksRequest(), acme).ConfigureAwait(false)).TotalSize == 1);
+
+            OutboundAddressPolicy policy = new OutboundAddressPolicy();
+            Check("address policy", policy.IsAllowed(IPAddress.Parse("8.8.8.8")) && !policy.IsAllowed(IPAddress.Parse("169.254.169.254")));
         }
 
         private static Task ApplicationOptionsAsync()

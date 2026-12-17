@@ -3,7 +3,6 @@ namespace Voltaic.A2A
     using System;
     using System.Collections.Generic;
     using System.Text;
-    using System.Text.Json;
     using System.Threading;
     using System.Threading.Tasks;
     using Google.Protobuf;
@@ -20,9 +19,14 @@ namespace Voltaic.A2A
     /// <para>
     /// gRPC calls are <c>POST</c> requests under <c>/lf.a2a.v1.A2AService/</c> and require HTTP/2 (other protocols get
     /// HTTP 426). When <see cref="EnableAgentCardEndpoints"/> is true, <c>GET</c> <see cref="A2AProtocol.AgentCardPath"/>
-    /// and <c>GET</c> <see cref="A2AProtocol.ExtendedAgentCardPath"/> are also served as JSON. Task state, push
-    /// notification configurations, and handler execution are shared with an internal <see cref="A2AHttpServer"/>
-    /// (which is never started), so results match the JSON-RPC and HTTP+JSON bindings.
+    /// and <c>GET</c> <see cref="A2AProtocol.ExtendedAgentCardPath"/> are also served as JSON. An
+    /// <see cref="A2AEndpoint"/> runs the operations, so results match the JSON-RPC and HTTP+JSON bindings. Share one
+    /// endpoint with an <see cref="A2AHttpServer"/> to serve the same tasks on all three.
+    /// </para>
+    /// <para>
+    /// The path of a gRPC call is fixed, so it cannot name an agent. With several agents, let the
+    /// <see cref="IA2AAgentResolver"/> choose by the request's tenant or its metadata
+    /// (<see cref="A2ACallContext.Headers"/>).
     /// </para>
     /// <para>
     /// Security: requests are gated in order by <see cref="RestrictToLoopbackClients"/> (on by default for a loopback
@@ -45,7 +49,7 @@ namespace Voltaic.A2A
     {
         private readonly string _Hostname;
         private readonly int _Port;
-        private readonly A2AHttpServer _Endpoint;
+        private readonly A2AEndpoint _Endpoint;
         private readonly List<Webserver> _Servers = new List<Webserver>();
         private CancellationTokenRegistration _StopRegistration;
         private CancellationTokenSource? _Lifetime;
@@ -65,18 +69,40 @@ namespace Voltaic.A2A
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="hostname"/> is null, empty, or whitespace, or <paramref name="agentCard"/> is null.</exception>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
         public A2AGrpcServer(string hostname, int port, AgentCard agentCard, IA2AAgentHandler? handler = null, IA2ATaskStore? taskStore = null)
+            : this(new A2AEndpoint(new A2AAgent(String.Empty, agentCard, handler, taskStore)) { IsHosted = true }, hostname, port)
         {
+        }
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="A2AGrpcServer"/> class that serves an endpoint, for example one with
+        /// several agents, or one that an <see cref="A2AHttpServer"/> serves too. The server does not dispose the endpoint, and
+        /// tasks keep running when the server stops.
+        /// </summary>
+        /// <param name="endpoint">The endpoint. Must not be null.</param>
+        /// <param name="hostname">The host name or address to listen on, as in the other constructor.</param>
+        /// <param name="port">The TCP port to listen on. Minimum 0, maximum 65535.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="endpoint"/> is null, or <paramref name="hostname"/> is null, empty, or whitespace.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="port"/> is outside 0 to 65535.</exception>
+        public A2AGrpcServer(A2AEndpoint endpoint, string hostname, int port)
+        {
+            if (endpoint == null) throw new ArgumentNullException(nameof(endpoint));
             if (String.IsNullOrWhiteSpace(hostname)) throw new ArgumentNullException(nameof(hostname));
             if (port < 0 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
 
             _Hostname = hostname;
             RestrictToLoopbackClients = LoopbackAddresses.IsLoopbackHostname(hostname);
             _Port = port;
-            _Endpoint = new A2AHttpServer(hostname, port, agentCard, handler, taskStore);
+            _Endpoint = endpoint;
 
             // Background work (events applied after a call, push deliveries) is logged by the endpoint.
-            _Endpoint.Log += (sender, message) => LogMessage(message);
+            _Endpoint.Log += OnEndpointLog;
         }
+
+        /// <summary>
+        /// Gets the endpoint that serves the calls. The operation methods and most settings of this class are the ones of this
+        /// endpoint.
+        /// </summary>
+        public A2AEndpoint Endpoint => _Endpoint;
 
         /// <summary>
         /// Gets or sets the public Agent Card, served without authentication at <see cref="A2AProtocol.AgentCardPath"/>
@@ -84,10 +110,11 @@ namespace Voltaic.A2A
         /// whether <see cref="ExtendedAgentCard"/> is offered.
         /// </summary>
         /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         public AgentCard AgentCard
         {
-            get => _Endpoint.AgentCard;
-            set => _Endpoint.AgentCard = value ?? throw new ArgumentNullException(nameof(value));
+            get => Agent.Card;
+            set => Agent.Card = value;
         }
 
         /// <summary>
@@ -98,16 +125,18 @@ namespace Voltaic.A2A
         /// Both <c>GET</c> <see cref="A2AProtocol.ExtendedAgentCardPath"/> and the gRPC <c>GetExtendedAgentCard</c> call
         /// require <see cref="AuthenticationHandler"/> to succeed when one is configured.
         /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         public AgentCard? ExtendedAgentCard
         {
-            get => _Endpoint.ExtendedAgentCard;
-            set => _Endpoint.ExtendedAgentCard = value;
+            get => Agent.ExtendedCard;
+            set => Agent.ExtendedCard = value;
         }
 
         /// <summary>
         /// Gets the registered agent handler, or null when none is registered.
         /// </summary>
-        public IA2AAgentHandler? Handler => _Endpoint.Handler;
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        public IA2AAgentHandler? Handler => Agent.Handler;
 
         /// <summary>
         /// Gets or sets an optional asynchronous authentication handler. It receives the WatsonWebserver
@@ -144,9 +173,9 @@ namespace Voltaic.A2A
         public bool RestrictToLoopbackClients { get; set; }
 
         /// <summary>
-        /// Gets or sets the push notification webhook URL validator. See <see cref="A2AHttpServer.PushNotificationUrlValidator"/>;
-        /// push notifications are delivered by the task engine this server shares with an internal <see cref="A2AHttpServer"/>.
-        /// Default is null, which applies the built-in protection against loopback, private, and link-local targets.
+        /// Gets or sets the push notification webhook URL validator. See
+        /// <see cref="A2AEndpoint.PushNotificationUrlValidator"/>. Default is null, which applies
+        /// <see cref="PushNotificationAddressPolicy"/>.
         /// </summary>
         public Func<Uri, bool>? PushNotificationUrlValidator
         {
@@ -156,7 +185,7 @@ namespace Voltaic.A2A
 
         /// <summary>
         /// Gets or sets the timeout for each push notification request, in milliseconds. See
-        /// <see cref="A2AHttpServer.PushNotificationTimeoutMs"/>. Default is 10000; minimum 1000, maximum 300000.
+        /// <see cref="A2AEndpoint.PushNotificationTimeoutMs"/>. Default is 10000; minimum 1000, maximum 300000.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is outside 1000 to 300000.</exception>
         public int PushNotificationTimeoutMs
@@ -166,7 +195,7 @@ namespace Voltaic.A2A
         }
 
         /// <summary>
-        /// Gets or sets how many times a push notification is attempted. See <see cref="A2AHttpServer.PushNotificationMaxAttempts"/>.
+        /// Gets or sets how many times a push notification is attempted. See <see cref="A2AEndpoint.PushNotificationMaxAttempts"/>.
         /// Default is 3; minimum 1, maximum 10.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is outside 1 to 10.</exception>
@@ -178,7 +207,7 @@ namespace Voltaic.A2A
 
         /// <summary>
         /// Gets or sets whether a call must say which A2A protocol version it uses, in the <c>a2a-version</c> metadata key.
-        /// See <see cref="A2AHttpServer.RequireVersionHeader"/>. Default is false, which serves a call without one as
+        /// See <see cref="A2AEndpoint.RequireVersionHeader"/>. Default is false, which serves a call without one as
         /// <c>1.0</c>. A refused call ends with <c>FAILED_PRECONDITION</c>, and <c>grpc-status-details-bin</c> names the
         /// supported versions.
         /// </summary>
@@ -204,13 +233,64 @@ namespace Voltaic.A2A
 
         /// <summary>
         /// Gets or sets how long a client may reuse the public Agent Card before it asks again. See
-        /// <see cref="A2AHttpServer.AgentCardMaxAge"/>. Default is 5 minutes. Minimum is zero, maximum is 365 days.
+        /// <see cref="A2AEndpoint.AgentCardMaxAge"/>. Default is 5 minutes. Minimum is zero, maximum is 365 days.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">Thrown when the value is negative or over 365 days.</exception>
         public TimeSpan AgentCardMaxAge
         {
             get => _Endpoint.AgentCardMaxAge;
             set => _Endpoint.AgentCardMaxAge = value;
+        }
+
+        /// <summary>
+        /// Gets or sets which addresses push notifications may be sent to. The default policy allows public addresses only. See
+        /// <see cref="A2AEndpoint.PushNotificationAddressPolicy"/>. Setting null restores the default policy.
+        /// </summary>
+        public OutboundAddressPolicy PushNotificationAddressPolicy
+        {
+            get => _Endpoint.PushNotificationAddressPolicy;
+            set => _Endpoint.PushNotificationAddressPolicy = value;
+        }
+
+        /// <summary>
+        /// Gets or sets a hook that runs before each attempt to send a push notification, for example to sign it. See
+        /// <see cref="A2AEndpoint.PushNotificationRequestHook"/>. Default is null.
+        /// </summary>
+        public Func<A2APushNotificationRequest, CancellationToken, Task>? PushNotificationRequestHook
+        {
+            get => _Endpoint.PushNotificationRequestHook;
+            set => _Endpoint.PushNotificationRequestHook = value;
+        }
+
+        /// <summary>
+        /// Gets or sets the store for push notification configurations. Default is a new
+        /// <see cref="InMemoryA2APushConfigStore"/>. Setting null restores that. Configure before <see cref="StartAsync"/>.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
+        public IA2APushConfigStore PushConfigStore
+        {
+            get => Agent.PushConfigStore;
+            set => Agent.PushConfigStore = value;
+        }
+
+        /// <summary>
+        /// Gets or sets whether a message with an ID the same caller already sent is recognized as a repeat. See
+        /// <see cref="A2AEndpoint.DeduplicateMessages"/>. Default is false.
+        /// </summary>
+        public bool DeduplicateMessages
+        {
+            get => _Endpoint.DeduplicateMessages;
+            set => _Endpoint.DeduplicateMessages = value;
+        }
+
+        /// <summary>
+        /// Occurs after each attempt to deliver a push notification. See
+        /// <see cref="A2AEndpoint.PushNotificationAttempted"/>. The sender is <see cref="Endpoint"/>.
+        /// </summary>
+        public event EventHandler<A2APushNotificationAttemptedEventArgs>? PushNotificationAttempted
+        {
+            add => _Endpoint.PushNotificationAttempted += value;
+            remove => _Endpoint.PushNotificationAttempted -= value;
         }
 
         /// <summary>
@@ -231,14 +311,15 @@ namespace Voltaic.A2A
         /// </summary>
         /// <param name="handler">The agent handler. Must not be null.</param>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="handler"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the server was created from an endpoint with more than one agent. Use the agents themselves then.</exception>
         public void RegisterHandler(IA2AAgentHandler handler)
         {
-            _Endpoint.RegisterHandler(handler);
+            Agent.Handler = handler ?? throw new ArgumentNullException(nameof(handler));
         }
 
         /// <summary>
-        /// Sends a message to the agent handler and waits for the result. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Sends a message to the agent handler and waits for the result. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The message and optional configuration to send.</param>
         /// <param name="streaming">True to process the message as the streaming variant would; false for <c>SendMessage</c> semantics.</param>
@@ -248,12 +329,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task<SendMessageResponse> SendMessageAsync(SendMessageRequest request, bool streaming, CancellationToken token = default)
         {
-            return _Endpoint.SendMessageAsync(request, streaming, token);
+            return _Endpoint.SendAsync(request, null, streaming, token);
         }
 
         /// <summary>
-        /// Sends a message to the agent handler and streams the resulting events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Sends a message to the agent handler and streams the resulting events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <remarks>The operation starts when enumeration starts; events are yielded as the agent handler produces them.</remarks>
         /// <param name="request">The message and optional configuration to send.</param>
@@ -263,12 +344,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public IAsyncEnumerable<StreamResponse> SendStreamingMessageAsync(SendMessageRequest request, CancellationToken token = default)
         {
-            return _Endpoint.SendStreamingMessageAsync(request, token);
+            return _Endpoint.SendStreamingMessageAsync(request, null, token);
         }
 
         /// <summary>
-        /// Gets a task by ID. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Gets a task by ID. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The task ID and optional history length.</param>
         /// <param name="token">Cancellation token for the operation.</param>
@@ -277,12 +358,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task<AgentTask> GetTaskAsync(GetTaskRequest request, CancellationToken token = default)
         {
-            return _Endpoint.GetTaskAsync(request, token);
+            return _Endpoint.GetTaskAsync(request, null, token);
         }
 
         /// <summary>
-        /// Lists tasks, optionally filtered and paged. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Lists tasks, optionally filtered and paged. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The filters and paging options.</param>
         /// <param name="token">Cancellation token for the operation.</param>
@@ -291,12 +372,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task<ListTasksResponse> ListTasksAsync(ListTasksRequest request, CancellationToken token = default)
         {
-            return _Endpoint.ListTasksAsync(request, token);
+            return _Endpoint.ListTasksAsync(request, null, token);
         }
 
         /// <summary>
-        /// Requests cancellation of a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Requests cancellation of a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The task ID and optional metadata.</param>
         /// <param name="token">Cancellation token for the operation.</param>
@@ -305,12 +386,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task<AgentTask> CancelTaskAsync(CancelTaskRequest request, CancellationToken token = default)
         {
-            return _Endpoint.CancelTaskAsync(request, token);
+            return _Endpoint.CancelTaskAsync(request, null, token);
         }
 
         /// <summary>
-        /// Subscribes to updates for an existing task and streams its events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Subscribes to updates for an existing task and streams its events. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <remarks>The operation starts when enumeration starts; events are yielded as the agent handler produces them.</remarks>
         /// <param name="request">The ID of the task to subscribe to.</param>
@@ -320,12 +401,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public IAsyncEnumerable<StreamResponse> SubscribeToTaskAsync(SubscribeToTaskRequest request, CancellationToken token = default)
         {
-            return _Endpoint.SubscribeToTaskAsync(request, token);
+            return _Endpoint.SubscribeToTaskAsync(request, null, token);
         }
 
         /// <summary>
-        /// Creates a push notification configuration for a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Creates a push notification configuration for a task. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The task ID and the configuration to create.</param>
         /// <param name="token">Cancellation token for the operation.</param>
@@ -334,12 +415,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task<TaskPushNotificationConfig> CreateTaskPushNotificationConfigAsync(CreateTaskPushNotificationConfigRequest request, CancellationToken token = default)
         {
-            return _Endpoint.CreateTaskPushNotificationConfigAsync(request, token);
+            return _Endpoint.CreateTaskPushNotificationConfigAsync(request, null, token);
         }
 
         /// <summary>
-        /// Gets a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Gets a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The task ID and configuration ID.</param>
         /// <param name="token">Cancellation token for the operation.</param>
@@ -348,12 +429,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task<TaskPushNotificationConfig> GetTaskPushNotificationConfigAsync(GetTaskPushNotificationConfigRequest request, CancellationToken token = default)
         {
-            return _Endpoint.GetTaskPushNotificationConfigAsync(request, token);
+            return _Endpoint.GetTaskPushNotificationConfigAsync(request, null, token);
         }
 
         /// <summary>
-        /// Lists a task's push notification configurations. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Lists a task's push notification configurations. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The task ID (and optional tenant).</param>
         /// <param name="token">Cancellation token for the operation.</param>
@@ -362,12 +443,12 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task<ListTaskPushNotificationConfigResponse> ListTaskPushNotificationConfigAsync(ListTaskPushNotificationConfigRequest request, CancellationToken token = default)
         {
-            return _Endpoint.ListTaskPushNotificationConfigAsync(request, token);
+            return _Endpoint.ListTaskPushNotificationConfigAsync(request, null, token);
         }
 
         /// <summary>
-        /// Deletes a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network,
-        /// the <see cref="AuthenticationHandler"/>, or a caller context.
+        /// Deletes a task's push notification configuration. This is an in-process call: it runs the same logic a gRPC client reaches, without the network
+        /// and the <see cref="AuthenticationHandler"/>, and acts for the hosting application (see <see cref="A2AEndpoint"/>).
         /// </summary>
         /// <param name="request">The task ID and configuration ID.</param>
         /// <param name="token">Cancellation token for the operation.</param>
@@ -376,7 +457,7 @@ namespace Voltaic.A2A
         /// <exception cref="OperationCanceledException">Thrown when <paramref name="token"/> is cancelled.</exception>
         public Task DeleteTaskPushNotificationConfigAsync(DeleteTaskPushNotificationConfigRequest request, CancellationToken token = default)
         {
-            return _Endpoint.DeleteTaskPushNotificationConfigAsync(request, token);
+            return _Endpoint.DeleteTaskPushNotificationConfigAsync(request, null, token);
         }
 
         /// <summary>
@@ -402,7 +483,7 @@ namespace Voltaic.A2A
                 // Set before the first request can arrive: agent work that outlives its request runs on this.
                 _Lifetime?.Dispose();
                 _Lifetime = new CancellationTokenSource();
-                _Endpoint.HostToken = _Lifetime.Token;
+                if (_Endpoint.IsHosted) _Endpoint.HostToken = _Lifetime.Token;
 
                 Webserver primary = new Webserver(CreateSettings(NormalizeListenHostname(_Hostname)), HandleRequestAsync);
                 primary.Start();
@@ -481,7 +562,7 @@ namespace Voltaic.A2A
         }
 
         /// <summary>
-        /// Stops the server and releases its resources, including the internal endpoint. Calling this more than once has
+        /// Stops the server and releases its resources, including the endpoint unless it was passed to the constructor. Calling this more than once has
         /// no effect.
         /// </summary>
         public void Dispose()
@@ -493,7 +574,8 @@ namespace Voltaic.A2A
 
             Stop();
             _IsDisposed = true;
-            _Endpoint.Dispose();
+            _Endpoint.Log -= OnEndpointLog;
+            if (_Endpoint.IsHosted) _Endpoint.Dispose();
             _Lifetime?.Dispose();
         }
 
@@ -522,7 +604,7 @@ namespace Voltaic.A2A
                 }
 
                 AuthenticationResult? caller = null;
-                if (AuthenticationHandler != null && !IsPublicAgentCardRequest(context, path))
+                if (AuthenticationHandler != null && !_Endpoint.IsPublicCardRequest(context.Request.Method.ToString(), path))
                 {
                     AuthenticationResult auth = await AuthenticationHandler(context).ConfigureAwait(false);
                     if (!auth.IsAuthenticated)
@@ -541,167 +623,148 @@ namespace Voltaic.A2A
                     caller = auth;
                 }
 
-                // Make the authenticated caller ambient so the A2AHttpServer endpoint this server delegates
-                // to copies it onto the A2ARequestContext handed to the agent handler.
-                using (A2ACallerContext.Push(caller))
+                if (context.Request.Method == WatsonHttpMethod.GET && EnableAgentCardEndpoints && IsCardRequest(path))
                 {
-                    if (EnableAgentCardEndpoints &&
-                        context.Request.Method == WatsonHttpMethod.GET &&
-                        StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.AgentCardPath))
-                    {
-                        await SendAgentCardAsync(context, context.Token).ConfigureAwait(false);
-                        return;
-                    }
+                    await HandleCardAsync(context, path, caller).ConfigureAwait(false);
+                    return;
+                }
 
-                    if (EnableAgentCardEndpoints &&
-                        context.Request.Method == WatsonHttpMethod.GET &&
-                        StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.ExtendedAgentCardPath))
-                    {
-                        A2AProtocolException? refused = CheckVersion(context, VoltaicTelemetryNames.TransportA2AHttpJson);
-                        if (refused != null)
-                        {
-                            // This endpoint speaks HTTP+JSON, so its version error does too.
-                            await SendJsonAsync(context, A2ARestErrors.Body(refused.ErrorCode, refused.Message, A2ARestErrors.Metadata(refused)), context.Token, A2ARestErrors.HttpStatus(refused.ErrorCode)).ConfigureAwait(false);
-                            return;
-                        }
+                if (context.Request.Method != WatsonHttpMethod.POST || !path.StartsWith(A2AGrpcWire.ServicePrefix, StringComparison.Ordinal))
+                {
+                    await SendTextAsync(context, 404, "Not found", context.Token).ConfigureAwait(false);
+                    return;
+                }
 
-                        AgentCard extended = GetExtendedAgentCard();
-                        context.Response.Headers.Set("Cache-Control", A2ACardCaching.PrivateCacheControl);
-                        await SendJsonAsync(context, extended, context.Token).ConfigureAwait(false);
-                        return;
-                    }
+                if (context.Protocol != HttpProtocol.Http2 && context.Protocol != HttpProtocol.Http3)
+                {
+                    await SendTextAsync(context, 426, "A2A gRPC requires HTTP/2.", context.Token).ConfigureAwait(false);
+                    return;
+                }
 
-                    if (context.Request.Method != WatsonHttpMethod.POST || !path.StartsWith(A2AGrpcWire.ServicePrefix, StringComparison.Ordinal))
-                    {
-                        await SendTextAsync(context, 404, "Not found", context.Token).ConfigureAwait(false);
-                        return;
-                    }
+                // Watson's server span for this HTTP/2 request is current, so this operation nests under it.
+                operation = A2AEndpoint.StartBindingOperation(VoltaicTelemetryNames.TransportA2AGrpc, A2ATelemetry.GrpcMethodOf(path));
 
-                    if (context.Protocol != HttpProtocol.Http2 && context.Protocol != HttpProtocol.Http3)
-                    {
-                        await SendTextAsync(context, 426, "A2A gRPC requires HTTP/2.", context.Token).ConfigureAwait(false);
-                        return;
-                    }
+                A2AProtocolException? unsupported = CheckVersion(context, VoltaicTelemetryNames.TransportA2AGrpc);
+                if (unsupported != null) throw unsupported;
 
-                    // Watson's server span for this HTTP/2 request is current, so this operation nests under it.
-                    operation = A2AHttpServer.StartBindingOperation(VoltaicTelemetryNames.TransportA2AGrpc, A2ATelemetry.GrpcMethodOf(path));
+                byte[] body = await context.Request.ReadBodyAsync(context.Token).ConfigureAwait(false);
+                if (body != null && body.Length > MaxRequestBodySize)
+                {
+                    VoltaicInstruments.RejectedMessage(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AGrpc, "too_large");
+                    throw new MessageTooLargeException(MaxRequestBodySize);
+                }
 
-                    A2AProtocolException? unsupported = CheckVersion(context, VoltaicTelemetryNames.TransportA2AGrpc);
-                    if (unsupported != null) throw unsupported;
+                byte[] payload = A2AGrpcWire.DecodeSinglePayload(body!);
+                A2ACallContext call = new A2ACallContext { Caller = caller, Binding = "grpc", Headers = HeadersOf(context) };
 
-                    byte[] body = await context.Request.ReadBodyAsync(context.Token).ConfigureAwait(false);
-                    if (body != null && body.Length > MaxRequestBodySize)
-                    {
-                        VoltaicInstruments.RejectedMessage(VoltaicTelemetryNames.ProtocolA2A, VoltaicTelemetryNames.TransportA2AGrpc, "too_large");
-                        throw new MessageTooLargeException(MaxRequestBodySize);
-                    }
+                switch (path)
+                {
+                    case A2AGrpcWire.SendMessagePath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.SendMessageRequest.Parser.ParseFrom(payload),
+                            request => _Endpoint.SendMessageAsync(A2AGrpcWire.FromGrpc(request), call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                    byte[] payload = A2AGrpcWire.DecodeSinglePayload(body!);
+                    case A2AGrpcWire.SendStreamingMessagePath:
+                        await SendStreamAsync(
+                            context,
+                            _Endpoint.SendStreamingMessageAsync(A2AGrpcWire.FromGrpc(GrpcWire.SendMessageRequest.Parser.ParseFrom(payload)), call, context.Token),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                    switch (path)
-                    {
-                        case A2AGrpcWire.SendMessagePath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.SendMessageRequest.Parser.ParseFrom(payload),
-                                request => _Endpoint.SendMessageAsync(A2AGrpcWire.FromGrpc(request), false, context.Token),
-                                response => A2AGrpcWire.ToGrpc(response),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.GetTaskPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.GetTaskRequest.Parser.ParseFrom(payload),
+                            request => _Endpoint.GetTaskAsync(A2AGrpcWire.FromGrpc(request), call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.SendStreamingMessagePath:
-                            await SendStreamAsync(
-                                context,
-                                _Endpoint.SendStreamingMessageAsync(A2AGrpcWire.FromGrpc(GrpcWire.SendMessageRequest.Parser.ParseFrom(payload)), context.Token),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.ListTasksPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.ListTasksRequest.Parser.ParseFrom(payload),
+                            request => _Endpoint.ListTasksAsync(A2AGrpcWire.FromGrpc(request), call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.GetTaskPath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.GetTaskRequest.Parser.ParseFrom(payload),
-                                request => _Endpoint.GetTaskAsync(A2AGrpcWire.FromGrpc(request), context.Token),
-                                response => A2AGrpcWire.ToGrpc(response),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.CancelTaskPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.CancelTaskRequest.Parser.ParseFrom(payload),
+                            request => _Endpoint.CancelTaskAsync(A2AGrpcWire.FromGrpc(request), call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.ListTasksPath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.ListTasksRequest.Parser.ParseFrom(payload),
-                                request => _Endpoint.ListTasksAsync(A2AGrpcWire.FromGrpc(request), context.Token),
-                                response => A2AGrpcWire.ToGrpc(response),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.SubscribeToTaskPath:
+                        await SendStreamAsync(
+                            context,
+                            _Endpoint.SubscribeToTaskAsync(A2AGrpcWire.FromGrpc(GrpcWire.SubscribeToTaskRequest.Parser.ParseFrom(payload)), call, context.Token),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.CancelTaskPath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.CancelTaskRequest.Parser.ParseFrom(payload),
-                                request => _Endpoint.CancelTaskAsync(A2AGrpcWire.FromGrpc(request), context.Token),
-                                response => A2AGrpcWire.ToGrpc(response),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.CreateTaskPushNotificationConfigPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.TaskPushNotificationConfig.Parser.ParseFrom(payload),
+                            request => _Endpoint.CreateTaskPushNotificationConfigAsync(A2AGrpcWire.ToCreateRequest(request), call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.SubscribeToTaskPath:
-                            await SendStreamAsync(
-                                context,
-                                _Endpoint.SubscribeToTaskAsync(A2AGrpcWire.FromGrpc(GrpcWire.SubscribeToTaskRequest.Parser.ParseFrom(payload)), context.Token),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.GetTaskPushNotificationConfigPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.GetTaskPushNotificationConfigRequest.Parser.ParseFrom(payload),
+                            request => _Endpoint.GetTaskPushNotificationConfigAsync(A2AGrpcWire.FromGrpc(request), call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.CreateTaskPushNotificationConfigPath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.TaskPushNotificationConfig.Parser.ParseFrom(payload),
-                                request => _Endpoint.CreateTaskPushNotificationConfigAsync(A2AGrpcWire.ToCreateRequest(request), context.Token),
-                                response => A2AGrpcWire.ToGrpc(response),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.ListTaskPushNotificationConfigsPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.ListTaskPushNotificationConfigsRequest.Parser.ParseFrom(payload),
+                            request => _Endpoint.ListTaskPushNotificationConfigAsync(A2AGrpcWire.FromGrpc(request), call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.GetTaskPushNotificationConfigPath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.GetTaskPushNotificationConfigRequest.Parser.ParseFrom(payload),
-                                request => _Endpoint.GetTaskPushNotificationConfigAsync(A2AGrpcWire.FromGrpc(request), context.Token),
-                                response => A2AGrpcWire.ToGrpc(response),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.GetExtendedAgentCardPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.GetExtendedAgentCardRequest.Parser.ParseFrom(payload),
+                            request => _Endpoint.GetExtendedAgentCardAsync(new GetExtendedAgentCardRequest { Tenant = request.Tenant }, call, context.Token),
+                            response => A2AGrpcWire.ToGrpc(response),
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.ListTaskPushNotificationConfigsPath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.ListTaskPushNotificationConfigsRequest.Parser.ParseFrom(payload),
-                                request => _Endpoint.ListTaskPushNotificationConfigAsync(A2AGrpcWire.FromGrpc(request), context.Token),
-                                response => A2AGrpcWire.ToGrpc(response),
-                                context.Token).ConfigureAwait(false);
-                            break;
+                    case A2AGrpcWire.DeleteTaskPushNotificationConfigPath:
+                        await HandleUnaryAsync(
+                            context,
+                            GrpcWire.DeleteTaskPushNotificationConfigRequest.Parser.ParseFrom(payload),
+                            async request =>
+                            {
+                                await _Endpoint.DeleteTaskPushNotificationConfigAsync(A2AGrpcWire.FromGrpc(request), call, context.Token).ConfigureAwait(false);
+                                return new Empty();
+                            },
+                            response => response,
+                            context.Token).ConfigureAwait(false);
+                        break;
 
-                        case A2AGrpcWire.GetExtendedAgentCardPath:
-                            await SendUnaryAsync(context, A2AGrpcWire.ToGrpc(GetExtendedAgentCard()), context.Token).ConfigureAwait(false);
-                            break;
-
-                        case A2AGrpcWire.DeleteTaskPushNotificationConfigPath:
-                            await HandleUnaryAsync(
-                                context,
-                                GrpcWire.DeleteTaskPushNotificationConfigRequest.Parser.ParseFrom(payload),
-                                async request =>
-                                {
-                                    await _Endpoint.DeleteTaskPushNotificationConfigAsync(A2AGrpcWire.FromGrpc(request), context.Token).ConfigureAwait(false);
-                                    return new Empty();
-                                },
-                                response => response,
-                                context.Token).ConfigureAwait(false);
-                            break;
-
-                        default:
-                            operation?.SetError(VoltaicInstruments.CodeLabel((int)A2AErrorCode.MethodNotFound));
-                            await SendGrpcErrorAsync(
-                                context,
-                                new A2AProtocolException(A2AErrorCode.MethodNotFound, $"gRPC method path '{path}' was not found."),
-                                context.Token).ConfigureAwait(false);
-                            break;
-                    }
+                    default:
+                        operation?.SetError(VoltaicInstruments.CodeLabel((int)A2AErrorCode.MethodNotFound));
+                        await SendGrpcErrorAsync(
+                            context,
+                            new A2AProtocolException(A2AErrorCode.MethodNotFound, $"gRPC method path '{path}' was not found."),
+                            context.Token).ConfigureAwait(false);
+                        break;
                 }
             }
             catch (Exception ex)
@@ -715,7 +778,6 @@ namespace Voltaic.A2A
                 operation?.Dispose();
             }
         }
-
 
 
         private async Task HandleUnaryAsync<TWireRequest, TResult>(
@@ -771,16 +833,6 @@ namespace Voltaic.A2A
             await context.Response.Send(Array.Empty<byte>(), token).ConfigureAwait(false);
         }
 
-        private AgentCard GetExtendedAgentCard()
-        {
-            if (AgentCard.Capabilities.ExtendedAgentCard != true)
-            {
-                throw A2AProtocolException.UnsupportedOperation("Extended Agent Card is not supported.");
-            }
-
-            return ExtendedAgentCard ?? throw new A2AProtocolException(A2AErrorCode.ExtendedAgentCardNotConfigured, "Extended Agent Card is not configured.");
-        }
-
         private static void PrepareGrpcResponse(HttpContextBase context)
         {
             context.Response.StatusCode = 200;
@@ -811,32 +863,39 @@ namespace Voltaic.A2A
             return A2AVersionCheck.Check(context.Request.RetrieveHeaderValue(A2AProtocol.VersionHeader), RequireVersionHeader, transport);
         }
 
-        private async Task SendAgentCardAsync(HttpContextBase context, CancellationToken token)
+        private bool IsCardRequest(string path)
         {
-            byte[] body = Encoding.UTF8.GetBytes(VoltaicJsonSerializer.Serialize(AgentCard, A2AJson.DefaultOptions));
-            string etag = A2ACardCaching.ETag(body);
-            context.Response.Headers.Set("ETag", etag);
-            context.Response.Headers.Set("Cache-Control", A2ACardCaching.CacheControl(AgentCardMaxAge));
-            context.Response.Headers.Set(A2AProtocol.VersionHeader, A2AProtocol.ProtocolVersion);
-            if (A2ACardCaching.Matches(context.Request.RetrieveHeaderValue("If-None-Match"), etag))
-            {
-                context.Response.StatusCode = 304;
-                await context.Response.Send(token).ConfigureAwait(false);
-                return;
-            }
-
-            context.Response.StatusCode = 200;
-            context.Response.ContentType = "application/json";
-            await context.Response.Send(body, token).ConfigureAwait(false);
+            return _Endpoint.RouteOf("GET", path).EndsWith(A2AProtocol.ExtendedAgentCardPath, StringComparison.Ordinal) || _Endpoint.IsPublicCardRequest("GET", path);
         }
 
-        private static async Task SendJsonAsync(HttpContextBase context, object value, CancellationToken token, int status = 200)
+        // The card endpoints speak HTTP+JSON, so the endpoint answers them, errors included.
+        private async Task HandleCardAsync(HttpContextBase context, string path, AuthenticationResult? caller)
         {
-            context.Response.StatusCode = status;
-            context.Response.ContentType = "application/json";
+            A2AEndpointRequest request = new A2AEndpointRequest { Path = path, Query = context.Request.Query?.Querystring ?? String.Empty, Caller = caller };
+            foreach (KeyValuePair<string, string> header in HeadersOf(context)) request.Headers[header.Key] = header.Value;
+            await using A2AEndpointResponse response = await _Endpoint.HandleAsync(request, context.Token).ConfigureAwait(false);
+
+            context.Response.StatusCode = response.StatusCode;
             context.Response.Headers.Set(A2AProtocol.VersionHeader, A2AProtocol.ProtocolVersion);
-            string json = VoltaicJsonSerializer.Serialize(value, A2AJson.DefaultOptions);
-            await context.Response.Send(json, token).ConfigureAwait(false);
+            foreach (KeyValuePair<string, string> header in response.Headers)
+            {
+                if (StringComparer.OrdinalIgnoreCase.Equals(header.Key, "Content-Type")) context.Response.ContentType = header.Value;
+                else context.Response.Headers.Set(header.Key, header.Value);
+            }
+
+            if (response.Body.Length == 0) await context.Response.Send(context.Token).ConfigureAwait(false);
+            else await context.Response.Send(response.Body.ToArray(), context.Token).ConfigureAwait(false);
+        }
+
+        private static Dictionary<string, string> HeadersOf(HttpContextBase context)
+        {
+            Dictionary<string, string> headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string? name in context.Request.Headers.AllKeys)
+            {
+                if (name != null) headers[name] = context.Request.Headers[name] ?? String.Empty;
+            }
+
+            return headers;
         }
 
         private static async Task SendTextAsync(HttpContextBase context, int statusCode, string text, CancellationToken token)
@@ -845,13 +904,6 @@ namespace Voltaic.A2A
             context.Response.ContentType = "text/plain";
             byte[] data = Encoding.UTF8.GetBytes(text ?? string.Empty);
             await context.Response.Send(data, token).ConfigureAwait(false);
-        }
-
-        private static bool IsPublicAgentCardRequest(HttpContextBase context, string path)
-        {
-            // Only the public card is exempt. The extended card is for authenticated clients, as on A2AHttpServer.
-            return context.Request.Method == WatsonHttpMethod.GET &&
-                StringComparer.OrdinalIgnoreCase.Equals(path, A2AProtocol.AgentCardPath);
         }
 
         private static bool IsLoopbackSource(HttpContextBase context)
@@ -907,6 +959,13 @@ namespace Voltaic.A2A
             settings.Telemetry.EnableTraces = true;
             settings.Telemetry.PropagateContext = true;
             return settings;
+        }
+
+        private A2AAgent Agent => _Endpoint.SingleAgent ?? throw new InvalidOperationException("The server's endpoint resolves its agents, so there is no single agent to configure here.");
+
+        private void OnEndpointLog(object? sender, string message)
+        {
+            LogMessage(message);
         }
 
         private void LogMessage(string message)

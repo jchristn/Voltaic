@@ -224,12 +224,24 @@ namespace Voltaic.Core
         /// </summary>
         /// <param name="token">Cancellation token for the operation.</param>
         /// <returns>A task that represents the asynchronous operation.</returns>
+        /// <exception cref="SocketException">Thrown when the listener cannot start, for example because the port is in use.</exception>
         public async Task StartAsync(CancellationToken token = default)
         {
+            TcpListener listener = new TcpListener(_Ip, _Port);
             try
             {
-                _Listener = new TcpListener(_Ip, _Port);
-                _Listener.Start();
+                listener.Start();
+            }
+            catch (Exception ex)
+            {
+                LogMessage($"Server could not start: {ex.Message}");
+                listener.Stop();
+                throw;
+            }
+
+            _Listener = listener;
+            try
+            {
                 _TokenSource = CancellationTokenSource.CreateLinkedTokenSource(token);
 
                 LogMessage($"Server started on port {_Port}");

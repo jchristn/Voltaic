@@ -2,10 +2,10 @@
 
 This document records how Voltaic conforms to each published MCP specification revision (sections 1 to 5) and to A2A 1.0 (section 6): which transports are supported, the status of every requirement area, the relaxations made deliberately to simplify integration, and the optional features not implemented. It is updated with every release.
 
-- **Voltaic version:** 2.6.0. v2.6.0 adds `UnknownToolHandler` to the MCP servers (without a handler nothing changes) and fixes A2A conformance; v2.5.0 adds PROXY protocol v2 below the MCP layer. v2.2.0 (telemetry), v2.2.1 (dependencies), v2.3.0 (Native AOT and trimming support; the JSON Voltaic writes is unchanged), and v2.4.0 (caller-supplied HTTP handler on the MCP HTTP and WebSocket clients) change no protocol behavior, so the requirement status below is the v2.1.13 review's.
+- **Voltaic version:** 2.7.0. v2.7.0 adds A2A hosting, task isolation, and card signing (section 6), and changes no MCP protocol behavior; v2.6.0 adds `UnknownToolHandler` to the MCP servers (without a handler nothing changes) and fixes A2A conformance; v2.5.0 adds PROXY protocol v2 below the MCP layer. v2.2.0 (telemetry), v2.2.1 (dependencies), v2.3.0 (Native AOT and trimming support; the JSON Voltaic writes is unchanged), and v2.4.0 (caller-supplied HTTP handler on the MCP HTTP and WebSocket clients) change no protocol behavior, so the requirement status below is the v2.1.13 review's.
 - **Last reviewed:** 2026-09-26. The v2.1.12 source was reviewed line by line against every MUST, MUST NOT, SHOULD, and SHOULD NOT requirement of each revision (four independent reviews: lifecycle and stream transports, Streamable HTTP and authorization, server features and data model, and the stateless revision); v2.1.13 resolves each finding, and each resolution is covered by a test. The unreleased v2.1.13 was then reviewed the same way, and its findings are resolved in this release too.
 - **Revisions covered:** `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, `2026-07-28`
-- **Interoperability verified with:** MCP Inspector CLI 2.8.0, the official Python MCP SDK 2.2.0 (as client and server; as client on each handshake revision, `2024-11-05` through `2025-11-25`, over HTTP and stdio, and on `2026-07-28`, including `subscriptions/listen`), Claude Code 2.1.281, the official A2A Python SDK 1.1.5 (v2.6.0: as client over JSON-RPC, HTTP+JSON, and gRPC, and as server over JSON-RPC and HTTP+JSON). The v2.6.0 unknown-tool handler was checked with the Python MCP SDK 2.2.0; MCP Inspector does not send calls for tools a server does not list
+- **Interoperability verified with:** MCP Inspector CLI 2.8.0, the official Python MCP SDK 2.2.0 (as client and server; as client on each handshake revision, `2024-11-05` through `2025-11-25`, over HTTP and stdio, and on `2026-07-28`, including `subscriptions/listen`), Claude Code 2.1.281, the official A2A Python SDK 1.1.5 (as client over JSON-RPC, HTTP+JSON, and gRPC, as server over JSON-RPC and HTTP+JSON, and for card signatures in both directions). The v2.6.0 unknown-tool handler was checked with the Python MCP SDK 2.2.0; MCP Inspector does not send calls for tools a server does not list
 
 Legend: ✅ conforms · — requirement does not exist in that revision (not applicable) · ❌ optional feature not implemented
 
@@ -120,15 +120,21 @@ Every row applies to JSON-RPC, HTTP+JSON, and gRPC unless it says otherwise.
 | The Agent Card has `ETag` and `Cache-Control`, and conditional requests get 304 (HTTP) | ✅ | `A2A.Limits` |
 | A card signature's `header` is a JSON object | ✅ | `A2A.Limits` |
 | Error codes and HTTP statuses, push notification configs and delivery | ✅ | `A2A.Protocol`, `A2A.Limits` |
+| The caller sees only tasks it may access, and an inaccessible task is indistinguishable from a missing one | ✅ with the in-memory store; a custom store decides for itself | `A2A.Isolation` |
+| `tenant` on every operation, and `/{tenant}/...` routes (HTTP+JSON) | ✅ | `A2A.Hosts`, `A2A.Isolation` |
+| Agent Card signatures: canonical form (5.7, 8.4.1), JWS signing, verification | ✅ | `A2A.CardSigning` |
+| Repeated `messageId` (optional) | `DeduplicateMessages`, off by default | `A2A.Deduplication` |
+| Webhook targets are checked, deliveries can be signed and recognized as repeats | ✅ | `A2A.PushDelivery`, `Security.AddressPolicy` |
+| gRPC errors carry an `ErrorInfo` with the A2A reason | ✅ | `A2A.Hosts` |
 
 Deliberate relaxations:
 
 - A request without a version is served as 1.0. The specification reads a missing version as 0.3, which would refuse clients that work today. `RequireVersionHeader = true` refuses it.
 - Only `capabilities.streaming: false` disables streaming. The specification also asks for an error when the capability is not declared, but agents whose card never set it have been streaming.
 
-Not implemented:
+Differences to know about:
 
-- Tasks are not scoped to the caller that created them: any caller that passes `AuthenticationHandler` can read, list, and cancel every task. Authorize in the agent or the `IA2ATaskStore` when callers must not see each other's tasks.
-- Creating or verifying Agent Card signatures. Voltaic carries them unchanged.
-- A repeated `messageId` runs the agent again. Deduplication is optional in the specification.
-- gRPC errors other than `VersionNotSupported` carry no `google.rpc.ErrorInfo` detail, only the status and message.
+- The official Python SDK removes empty strings and lists from required fields, and from the `params` of an extension, before it signs or verifies a card. The specification keeps them and so does Voltaic, so a card with such values does not verify across the two.
+- Deduplication is optional in the specification. `DeduplicateMessages` turns it on.
+- `AgentCapabilities.StateTransitionHistory` is not part of A2A 1.0. Voltaic still writes it when it is set; leave it unset on signed cards.
+- Tasks in `InMemoryA2ATaskStore` are never removed by age. Delete them, or use a store of your own.

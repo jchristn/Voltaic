@@ -83,5 +83,18 @@ namespace Voltaic.A2A
         /// not authenticated or the result carried no claims.
         /// </summary>
         public IReadOnlyDictionary<string, string>? Claims { get; set; }
+
+        /// <summary>
+        /// Gets or sets the call this request arrived on: the agent, tenant, binding, headers, and caller. Never null; default
+        /// is <see cref="A2ACallContext.Host"/>.
+        /// </summary>
+        public A2ACallContext Call { get; set; } = A2ACallContext.Host;
+
+        internal A2AAgentCall? AgentCall { get; set; }
+
+        internal A2AMessageClaim? Claim { get; set; }
+
+        // The task of the first copy, when this message is a repeat.
+        internal AgentTask? RepeatOf { get; set; }
     }
 }

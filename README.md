@@ -10,7 +10,7 @@
 
 Voltaic gives .NET applications a small, direct way to expose and consume structured agent protocols. Use it when you need JSON-RPC 2.0, MCP tools/resources/prompts, or A2A agents without adopting a larger application framework.
 
-Voltaic v2.6.0 recognizes five MCP protocol revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, and the stateless `2026-07-28`) and targets A2A protocol version `1.0`. The public API and source tree are split into `Voltaic.Core`, `Voltaic.Mcp`, and `Voltaic.A2A`.
+Voltaic v2.7.0 recognizes five MCP protocol revisions (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, and the stateless `2026-07-28`) and targets A2A protocol version `1.0`. The public API and source tree are split into `Voltaic.Core`, `Voltaic.Mcp`, and `Voltaic.A2A`.
 
 An `initialize` handshake negotiates at most the newest handshake-era revision, `2025-11-25` (configurable with `MaximumHandshakeProtocolVersion`), because the stateless `2026-07-28` revision defines no `initialize` and no sessions. Clients reach `2026-07-28` through the stateless request path instead: `server/discover` followed by per-request `MCP-Protocol-Version`, `Mcp-Method`, and `_meta` signals. That is how current clients such as Claude Code 2.1.x connect, and Voltaic's stateless responses carry the `resultType`, `ttlMs`, and `cacheScope` fields the revision requires. Version selection is driven by the `McpProtocol` registry and `McpVersionResolver`, and it behaves identically with or without an `AuthenticationHandler`. See [Protocol version negotiation](#protocol-version-negotiation).
 
@@ -26,7 +26,7 @@ Voltaic is a protocol library, not an application framework. It provides:
 - MCP stdio servers and clients for subprocess-hosted tools
 - MCP Streamable HTTP on `/mcp` with `MCP-Session-Id` sessions and SSE notifications
 - MCP TCP and WebSocket transports for networked or full-duplex scenarios
-- A2A Agent Card discovery, JSON-RPC, HTTP+JSON, gRPC, SSE streaming, task lifecycle, push notification config APIs, and extended Agent Cards
+- A2A Agent Card discovery, JSON-RPC, HTTP+JSON, gRPC, SSE streaming, task lifecycle, push notifications, extended and signed Agent Cards, and an endpoint that runs inside any web server
 - Shared request/response, notification, lifecycle, and event handling across transports
 
 You bring your business logic. Voltaic handles the protocol surface, message framing, method dispatch, session headers, and transport-specific plumbing.
@@ -42,10 +42,12 @@ You bring your business logic. Voltaic handles the protocol surface, message fra
 - Serve `subscriptions/listen` for `2026-07-28` clients, and bound every transport with `MaxMessageSize`, per-client `RateLimits`, and (on HTTP) `MaxSessions`/`MaxSessionsPerClient`.
 - Host Voltaic's own request/response endpoints (`/rpc` and `/events`) alongside the Streamable HTTP endpoint (`/mcp`). They are a Voltaic convenience, not the deprecated 2024-11-05 HTTP+SSE transport.
 - Expose and consume A2A agents through dependency-light `A2AClient`, `A2AHttpJsonClient`, `A2AGrpcClient`, `A2AHttpServer`, and `A2AGrpcServer` classes without ASP.NET Core.
+- Serve one or many A2A agents from a web server you already have, with `A2AEndpoint`, and keep the tasks of different callers and tenants apart.
+- Sign Agent Cards and verify the cards of others, and refuse outbound connections to internal addresses with `OutboundAddressPolicy`.
 - Answer MCP requests from handshake-era and stateless `2026-07-28` clients on the same server, on every transport, including Multi Round-Trip input requests from tool handlers.
 - Emit OpenTelemetry-compatible metrics and traces for every server, client, tool call, session, limiter, A2A agent run, and push delivery on the `Voltaic` meter and activity source, with W3C trace propagation across every transport and no new dependencies. See [Observability](#observability).
 - Run in Native AOT and trimmed applications on .NET 8 and .NET 10: Voltaic serializes from source-generated metadata, and your own types join through `VoltaicJson.AddTypeInfoResolver`. See [Native AOT and trimming](#native-aot-and-trimming).
-- Run the same 870-case Touchstone suite through console, xUnit, and NUnit projects under `src/`, plus a Native AOT smoke test (`src/Test.Aot`) across every transport.
+- Run the same 1,089-case Touchstone suite through console, xUnit, and NUnit projects under `src/`, plus a Native AOT smoke test (`src/Test.Aot`) across every transport.
 
 ## MCP Endpoint Requirements
 
@@ -253,11 +255,11 @@ A2A support lives in the `Voltaic.A2A` namespace. It follows the A2A v1.0 JSON w
 - Version header sent by Voltaic clients: `A2A-Version: 1.0`.
 - JSON-RPC endpoint: configurable, default `/a2a`.
 - JSON-RPC methods: `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`, push notification config CRUD (`CreateTaskPushNotificationConfig`, `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, `DeleteTaskPushNotificationConfig`; the older singular `ListTaskPushNotificationConfig` is also accepted), and `GetExtendedAgentCard`.
-- HTTP+JSON routes: `POST /message:send`, `POST /message:stream`, `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `GET` or `POST /tasks/{id}:subscribe`, `/tasks/{id}/pushNotificationConfigs`, and `GET /extendedAgentCard`.
+- HTTP+JSON routes: `POST /message:send`, `POST /message:stream`, `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `GET` or `POST /tasks/{id}:subscribe`, `/tasks/{id}/pushNotificationConfigs`, and `GET /extendedAgentCard`. Each route also exists below a tenant, for example `POST /acme/message:send`.
 - gRPC service: `lf.a2a.v1.A2AService` over HTTP/2, with unary and server-streaming RPCs matching the A2A v1 service shape.
 - Streaming methods use SSE with `data:` events. JSON-RPC streaming sends JSON-RPC response envelopes; HTTP+JSON streaming sends direct `StreamResponse` payloads.
 
-`A2AHttpServer` is built on `HttpListener`, not ASP.NET Core. It hosts Agent Card discovery, JSON-RPC, HTTP+JSON, SSE streams, task projection, in-memory task storage, push notification delivery, CORS, and an optional authentication hook. Applications provide agent behavior through `IA2AAgentHandler`.
+`A2AHttpServer` is built on `HttpListener`, not ASP.NET Core. It hosts Agent Card discovery, JSON-RPC, HTTP+JSON, SSE streams, task projection, in-memory task storage, push notification delivery, CORS, and an optional authentication hook. Applications provide agent behavior through `IA2AAgentHandler`. To serve A2A from a web server you already have, use `A2AEndpoint` (see [Hosting A2A in your own web server](#hosting-a2a-in-your-own-web-server)).
 
 `A2AGrpcServer` is built on the Watson HTTP/2 server package, not ASP.NET Core. It applies the same origin and loopback checks as `A2AHttpServer`, serves only the public Agent Card without authentication, and reports internal errors to clients generically (details go to its `Log` event). Its push notification settings (`PushNotificationUrlValidator`, `PushNotificationTimeoutMs`, `PushNotificationMaxAttempts`) match `A2AHttpServer`. `A2AGrpcClient` uses plain `HttpClient` with gRPC framing and protobuf messages.
 
@@ -306,11 +308,197 @@ When the Agent Card advertises `Capabilities.PushNotifications = true`, `A2AHttp
 
 Push notification configs use the flat A2A v1.0 shape on the wire (`id`, `taskId`, `url`, `token`, `authentication`, and `tenant` when set), and get/delete requests name the configuration with `id`. Voltaic also reads the nested `pushNotificationConfig`/`config` objects and the `configId` field that 2.1.2 and earlier wrote.
 
-Webhook URLs are protected against server-side request forgery, as the A2A specification recommends. By default a URL must be `http` or `https` without user information, must not name `localhost` or a loopback, private, link-local, or carrier-grade NAT address, and is re-checked when the server connects, so a host name that resolves only to such addresses (including through DNS rebinding) is refused. Redirects are not followed and no proxy is used. Replace the policy with `PushNotificationUrlValidator`, for example to allow a list of webhook hosts, or loopback during local development:
+Webhook URLs are protected against server-side request forgery, as the A2A specification recommends. By default a URL must be `http` or `https` without user information, must not name `localhost` or an address that is not public, and is checked again when the server connects, so a host name that resolves only to such addresses (including through DNS rebinding) is refused. Redirects are not followed and no proxy is used. `PushNotificationAddressPolicy` holds these rules (see [Refusing internal addresses](#refusing-internal-addresses)):
+
+```csharp
+// Allow webhooks on one internal network, and require https everywhere.
+server.PushNotificationAddressPolicy = new OutboundAddressPolicy { RequireHttps = true }.Allow("10.20.0.0/16");
+```
+
+To decide by host name, set `PushNotificationUrlValidator`. It then decides alone, and the address policy is not applied:
 
 ```csharp
 server.PushNotificationUrlValidator = uri => uri.Host == "hooks.example.com" || uri.IsLoopback;
 ```
+
+Configurations are kept in memory by default and are lost on a restart. Implement `IA2APushConfigStore` and set `PushConfigStore` to keep them. Stored entries contain credentials for your clients' webhooks, so encrypt them. The store is read for every event of a task, and the task's next event waits for it. A store that fails is logged and does not fail the task.
+
+Every delivery has an ID, sent as `X-A2A-Notification-Id`, that stays the same when the delivery is repeated. A receiver can use it to drop duplicates. `PushNotificationRequestHook` runs before each attempt with the exact body, and can add headers, for example a signature. If it throws, that attempt fails and nothing is sent:
+
+```csharp
+server.PushNotificationRequestHook = (request, token) =>
+{
+    byte[] signature = HMACSHA256.HashData(secret, request.Body.Span);
+    request.Headers.TryAddWithoutValidation("X-Signature", Convert.ToHexString(signature));
+    return Task.CompletedTask;
+};
+
+server.PushNotificationAttempted += (_, attempt) =>
+    Console.WriteLine($"{attempt.DeliveryId} attempt {attempt.Attempt}: {attempt.StatusCode?.ToString() ?? attempt.Error}, retry {attempt.WillRetry}");
+```
+
+### Hosting A2A in your own web server
+
+`A2AEndpoint` is the engine of both A2A servers without the networking. Give it requests, and it returns responses to write. This is all an ASP.NET Core application needs:
+
+```csharp
+using Voltaic.A2A;
+using Voltaic.Core;
+
+WebApplication app = WebApplication.CreateBuilder(args).Build();
+A2AEndpoint endpoint = new A2AEndpoint(new A2AAgent("", card, new EchoAgent()));
+
+app.Run(async context =>
+{
+    A2AEndpointRequest request = new A2AEndpointRequest
+    {
+        Method = context.Request.Method,
+        Path = context.Request.Path.ToUriComponent(),
+        Query = context.Request.QueryString.Value ?? "",
+        Body = context.Request.Body,
+        Caller = context.User.Identity?.Name is string user ? new AuthenticationResult { IsAuthenticated = true, Principal = user } : null
+    };
+    foreach (var header in context.Request.Headers) request.Headers[header.Key] = header.Value.ToString();
+
+    await using A2AEndpointResponse response = await endpoint.HandleAsync(request, context.RequestAborted);
+    context.Response.StatusCode = response.StatusCode;
+    foreach (KeyValuePair<string, string> header in response.Headers) context.Response.Headers[header.Key] = header.Value;
+    await response.WriteToAsync(context.Response.Body, context.RequestAborted);
+});
+
+app.Run();
+```
+
+With [Watson](https://github.com/jchristn/WatsonWebserver), write streams through its Server-Sent Events support:
+
+```csharp
+async Task ServeA2AAsync(HttpContextBase context)
+{
+    A2AEndpointRequest request = new A2AEndpointRequest
+    {
+        Method = context.Request.Method.ToString(),
+        Path = context.Request.Url.RawWithoutQuery,
+        Query = context.Request.Query.Querystring ?? "",
+        Body = new MemoryStream(context.Request.DataAsBytes ?? Array.Empty<byte>())
+    };
+    foreach (string? name in context.Request.Headers.AllKeys)
+    {
+        if (name != null) request.Headers[name] = context.Request.Headers[name] ?? "";
+    }
+
+    await using A2AEndpointResponse response = await endpoint.HandleAsync(request, context.Token);
+    context.Response.StatusCode = response.StatusCode;
+    foreach (KeyValuePair<string, string> header in response.Headers) context.Response.Headers[header.Key] = header.Value;
+
+    if (response.Events == null)
+    {
+        await context.Response.Send(response.Body.ToArray(), context.Token);
+        return;
+    }
+
+    context.Response.ChunkedTransfer = true;
+    await foreach (ReadOnlyMemory<byte> item in response.Events.WithCancellation(context.Token))
+    {
+        if (!await context.Response.SendChunk(item.ToArray(), false, context.Token)) return;
+    }
+
+    await context.Response.SendChunk(Array.Empty<byte>(), true, context.Token);
+}
+```
+
+The endpoint leaves some things to its host:
+
+- **Authentication.** Set `Caller` to the result of your own check, and answer 401 yourself. A request without a caller is served as an anonymous one. Only the public Agent Card should be reachable without credentials; `IsPublicCardRequest(method, path)` recognizes it.
+- **TLS, CORS, and `Origin` checks.** `A2AHttpServer` and `A2AGrpcServer` do the last two for you; a host of your own must do them.
+- **Public URLs.** Cards are served as you supply them. The endpoint never derives a URL from the request.
+- **Base paths.** Pass the path below your base path.
+- **Broken streams.** When `WriteToAsync` or the enumeration of `Events` throws, the headers are already sent. Abort the connection, so that the client can tell a broken stream from a finished one. Kestrel does that for an unhandled exception.
+
+A server can also share an endpoint, which puts JSON-RPC, HTTP+JSON, and gRPC in front of the same tasks. Dispose the endpoint after the servers:
+
+```csharp
+using A2AEndpoint endpoint = new A2AEndpoint(new A2AAgent("", card, new EchoAgent()));
+using A2AHttpServer http = new A2AHttpServer(endpoint, "localhost", 8080);
+using A2AGrpcServer grpc = new A2AGrpcServer(endpoint, "localhost", 8081);
+```
+
+The endpoint's typed operations (`SendMessageAsync`, `GetTaskAsync`, and the others) take an `A2ACallContext` that says who is calling. Without one the call is the host's own, and the in-memory store lets the host see every task. Inside an agent's handler, a call without a context acts for the handler's caller.
+
+### Several agents and tenants
+
+Put agents in an `A2AAgentRegistry`, and set `AgentsPath` to give each its own URLs:
+
+```csharp
+A2AAgentRegistry agents = new A2AAgentRegistry()
+    .Add(new A2AAgent("billing", billingCard, new BillingAgent()))
+    .Add(new A2AAgent("search", searchCard, new SearchAgent()));
+using A2AEndpoint endpoint = new A2AEndpoint(agents) { AgentsPath = "/agents" };
+```
+
+The search agent's card is then at `/agents/search/.well-known/agent-card.json`, its JSON-RPC endpoint at `/agents/search/a2a`, and its HTTP+JSON routes below `/agents/search`. Agents can be added and removed at any time. An unknown agent gets the same 404 as an unknown path.
+
+To choose the agent another way, for example by tenant or by a header, implement `IA2AAgentResolver`. Its `ResolveAsync` gets the `A2ACallContext` of the request and returns an agent or null. gRPC has no agent path, so agents served over gRPC need such a resolver, or one server each.
+
+A request can name a tenant: in the path (`/acme/tasks`), in the `tenant` field, or in both, which must then agree. All Voltaic clients send `Tenant`, and `A2AHttpJsonClient` puts it in the path. The tenant is whatever the client wrote. It proves nothing about the caller, so check it against `Caller` in your resolver before you use it to choose data.
+
+### Whose tasks a caller can see
+
+`InMemoryA2ATaskStore` keeps agents, tenants, and principals apart. A caller sees only the tasks of its own `AuthenticationResult.Principal`. Asking for anyone else's task gives `TaskNotFound`, with the same text as for a task that does not exist, on every operation. Callers without a principal share their tasks, so a server without authentication works as before. If your principals are meant to share tasks, set `ScopeToPrincipal = false`; agents and tenants stay apart.
+
+A store of your own gets the same information through the overloads of `IA2ATaskStore` that take an `A2ACallContext`. Return null, or leave the task out of the list, when the caller may not see it:
+
+```csharp
+public Task<AgentTask?> GetTaskAsync(string taskId, A2ACallContext context, CancellationToken token)
+{
+    // context.IsHost is true for calls your own application makes without a context.
+    return context.IsHost ? _Database.FindAsync(taskId, token) : _Database.FindAsync(taskId, context.Tenant, context.Principal, token);
+}
+```
+
+A store written for an earlier version still works: the new overloads call the ones it has, and every caller sees every task until you implement them.
+
+Live events stay in the process that runs the task. With several processes behind a load balancer, a subscriber receives events only from the process where the agent runs, even when the task store is shared. Route a task's requests to one process, or have clients poll `GetTask`.
+
+### Repeated messages
+
+A client that gets no answer may send its message again. Set `DeduplicateMessages = true` to run each `messageId` once per caller. A repeat gets the first message's task as it is now. A streaming repeat gets the task and then its remaining events. If the first attempt failed before it saved a task, the repeat runs. If the agent answered with a message and no task, there is nothing to return again, and the repeat gets `InvalidParams`.
+
+It is off by default, because a client that reuses message IDs for different messages would see the later ones ignored. The in-memory store remembers the last 100,000 IDs (`MaxMessageClaims`). For several processes, implement `ClaimMessageAsync` and `ReleaseMessageAsync` in a shared store.
+
+### Signed Agent Cards
+
+A signature shows that a card comes from the holder of a key and was not changed, which matters when cards are cached or come from a registry.
+
+```csharp
+using ECDsa key = ECDsa.Create();
+key.ImportFromPem(File.ReadAllText("card-key.pem"));
+
+A2ACardSigner signer = A2ACardSigner.FromEcdsa("card-2026", key, "https://agents.example.com/jwks.json");
+await signer.SignAsync(card);   // after the last change to the card
+
+// Serve this at the URL above. It holds the public key only.
+string keySet = new A2AJsonWebKeySet { Keys = { A2AJsonWebKey.FromEcdsa("card-2026", key) } }.ToJson();
+```
+
+`FromEcdsa` uses ES256, ES384, or ES512, depending on the curve, and `FromRsa` uses PS256 or RS256 with at least 2048 bits. When the key stays in a hardware module or a key service, use the constructor that takes a signing function. `SignAsync` adds to `Signatures`, so sign with the old and the new key while you rotate. Do not set `Capabilities.StateTransitionHistory` on a signed card: A2A 1.0 does not define it, and other implementations drop it before they verify.
+
+Verify the JSON as it was received, because parsing drops fields Voltaic does not know:
+
+```csharp
+using HttpClient http = new HttpClient(new OutboundAddressPolicy().CreateHandler());
+using A2ACardResolver cards = new A2ACardResolver(http);
+A2ACardFetchResult fetched = await cards.FetchAgentCardAsync("https://agents.example.com");
+
+A2ACardVerifier verifier = new A2ACardVerifier(new A2AJwksCardKeyResolver(http, "https://agents.example.com"));
+A2ACardVerificationResult result = await verifier.VerifyAsync(fetched.Json);
+if (!result.IsValid) throw new InvalidOperationException("The card is not trusted: " + result.Error);
+```
+
+One valid signature is enough; `result.Signatures` says what happened to each. The key resolver decides whom you trust. Anyone can sign a card with their own key and name their own key set, so `A2AJwksCardKeyResolver` fetches only from the `https` origins you list. With `A2ATrustedCardKeys` you supply the public keys yourself, and no request is made. Unsigned (`none`) and shared-secret algorithms, keys that do not fit the algorithm, and headers with `crit` are always refused.
+
+`FetchAgentCardAsync` also returns the card's `ETag` and expiry. Pass the result to the next call, and an unchanged card is not downloaded again.
+
+The official Python SDK (checked with 1.1.5) removes every empty string and list before it signs or verifies. The specification keeps them in required fields, and Voltaic follows it. A card verifies across the two when no required field, and nothing in an extension's `params`, is empty.
 
 ## Why Use Voltaic?
 
@@ -1281,8 +1469,9 @@ Voltaic servers usually run on a developer workstation or next to data they expo
 | CORS | `McpHttpServer`, `A2AHttpServer` | The allowed origin is echoed (never `*`) with `Vary: Origin`. A preflight gets back the header names it asks for (valid tokens only), so custom headers such as `X-API-Key` or `Mcp-Param-*` work; otherwise an explicit `Access-Control-Allow-Headers` list that includes `Authorization` is sent. `WWW-Authenticate` is exposed so browser clients can read an OAuth challenge | `EnableCors`, `CorsHeaders` |
 | Loopback-only clients for loopback binds | `McpHttpServer`, `McpWebsocketsServer`, `A2AHttpServer`, `A2AGrpcServer` | On when the host name is `localhost`, `127.x.x.x`, or `::1`: a request from any other address gets 403. On Windows, `HttpListener` serves a `localhost` prefix on every interface and routes by the spoofable `Host` header, so this check is what keeps it local | Bind to `+`/`*` or a specific address, or set `RestrictToLoopbackClients = false` |
 | JSON bodies on `POST /mcp` | `McpHttpServer` | A `Content-Type` other than `application/json` gets 415. A request with no `Content-Type` is accepted only without an `Origin` header (a non-browser client), because a browser can send such a body without a CORS preflight. A missing `Accept` header counts as `*/*` | None needed |
-| Request body size | `A2AHttpServer`, `A2AGrpcServer` | 16 MiB; a larger body gets 413, or `RESOURCE_EXHAUSTED` on gRPC | `MaxRequestBodySize` |
-| Webhook targets | `A2AHttpServer`, `A2AGrpcServer` | Push notification URLs must not target loopback, private, or link-local addresses; checked when the config is created and again when connecting | `PushNotificationUrlValidator` |
+| Request body size | `A2AHttpServer`, `A2AGrpcServer`, `A2AEndpoint` | 16 MiB; a larger body gets 413, or `RESOURCE_EXHAUSTED` on gRPC | `MaxRequestBodySize` |
+| Webhook targets | `A2AHttpServer`, `A2AGrpcServer`, `A2AEndpoint` | Push notification URLs must target public addresses; checked when the config is created and again when connecting | `PushNotificationAddressPolicy`, `PushNotificationUrlValidator` |
+| Task isolation | `InMemoryA2ATaskStore` | A caller sees only the tasks of its own principal, tenant, and agent | `ScopeToPrincipal`, or your own `IA2ATaskStore` |
 | Initialize-only sessions, principal binding | `McpHttpServer` | See [Sessions](#sessions) | None (since v2.1.4 `RequireInitializedSessions` is obsolete and ignored) |
 | Strict framing | `JsonRpcServer`, `McpTcpServer`, `JsonRpcClient`, `McpTcpClient` | Only `Content-Length` and `Content-Type` header lines (1024 bytes at most) are accepted, and `McpTcpServer` also accepts newline-delimited JSON but closes the connection on a line that is not JSON, so an HTTP request from a browser `fetch()` is dropped before anything runs | None; Voltaic, LSP-style, and newline-delimited MCP clients send only those |
 
@@ -1311,44 +1500,40 @@ When an application connects a client to a URL chosen by someone it does not ful
 
 Voltaic never changes the handler's settings, and the parameterless constructors keep their behavior (redirects followed). Pass `disposeHandler: false` to share one handler between clients.
 
+### Refusing internal addresses
+
+`OutboundAddressPolicy` makes such a handler. It resolves the host name, checks the addresses, and connects to one that passed, so the name cannot change its answer in between. Redirects come back as responses instead of being followed, and no proxy is used.
+
 ```csharp
-using System.Net;
-using System.Net.Http;
-using System.Net.Sockets;
+using Voltaic.Core;
 using Voltaic.Mcp;
 
-SocketsHttpHandler handler = new SocketsHttpHandler
+OutboundAddressPolicy policy = new OutboundAddressPolicy();
+using McpHttpClient client = new McpHttpClient(policy.CreateHandler());
+
+try
 {
-    AllowAutoRedirect = false,
-    ConnectCallback = async (context, token) =>
-    {
-        // Resolve here, so the address checked is the address connected to.
-        IPAddress[] addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-        IPAddress address = addresses.FirstOrDefault(IsAllowed)
-            ?? throw new HttpRequestException($"{context.DnsEndPoint.Host} resolves only to blocked addresses.");
-
-        Socket socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
-        {
-            await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), token);
-            return new NetworkStream(socket, ownsSocket: true);
-        }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
-    }
-};
-
-using McpHttpClient client = new McpHttpClient(handler);
-await client.ConnectStreamableAsync(tenantSuppliedUrl);
-
-// IsAllowed is your policy, for example: refuse loopback, private (10/8, 172.16/12, 192.168/16, fc00::/7),
-// link-local (169.254/16, fe80::/10), and unspecified addresses.
+    await client.ConnectStreamableAsync("https://mcp.example.com");
+}
+catch (Exception ex) when (OutboundAddressPolicy.IsRefusal(ex))
+{
+    Console.WriteLine("That address is not allowed.");
+}
 ```
 
-A refused address fails the connect; the exception the callback threw is the `InnerException` of the `HttpRequestException`.
+By default only public unicast addresses pass. Loopback, private, shared (carrier-grade NAT), link-local, multicast, documentation, and reserved ranges are refused, and so is an IPv6 address that stands for such an IPv4 address (mapped, NAT64, 6to4, or Teredo). Change the rules with these members, where `Block` wins over `Allow`:
+
+| Member | Default | Effect |
+|---|---|---|
+| `Allow("10.20.0.0/16")` | none | Allows an address or range that would be refused |
+| `Block("203.0.113.7")` | none | Refuses an address or range |
+| `AllowPublicAddresses` | `true` | When false, only what you allow passes |
+| `RequireHttps` | `false` | Refuses `http` and `ws` URLs |
+
+`IsAllowed(uri, out reason)` checks a URL before you store it. It does not resolve names, so use the handler for the connection too.
+
+
+A refused connection fails with an `OutboundAddressException`, usually inside an `HttpRequestException`; `IsRefusal` finds it at any depth.
 
 ### Sessions
 
@@ -1542,7 +1727,7 @@ Both forms are additive: existing handlers that ignore the caller compile and be
 
 ### Authorizing inside an A2A agent
 
-The A2A servers carry the caller the same way, but through the context object the handler already receives rather than an ambient. When `A2AHttpServer` or `A2AGrpcServer` authenticates a request, it copies the `AuthenticationResult`'s `Principal` and `Claims` onto the `A2ARequestContext` before your `IA2AAgentHandler` runs — so the identity is available even though A2A agents execute on a background task and may stream results after the request returns. `Principal`/`Claims` are `null` when no `AuthenticationHandler` is configured or for public Agent Card requests.
+The A2A servers carry the caller the same way, but through the context object the handler already receives rather than an ambient. When `A2AHttpServer` or `A2AGrpcServer` authenticates a request, it copies the `AuthenticationResult`'s `Principal` and `Claims` onto the `A2ARequestContext` before your `IA2AAgentHandler` runs, so the identity is available even though A2A agents execute on a background task and may stream results after the request returns. `A2ARequestContext.Call` has the rest of the call: tenant, agent, binding, protocol version, and request headers. `Principal`/`Claims` are `null` when no `AuthenticationHandler` is configured or for public Agent Card requests.
 
 ```csharp
 public async Task ExecuteAsync(A2ARequestContext context, A2AAgentEventQueue eventQueue, CancellationToken token)
@@ -1612,6 +1797,7 @@ Most upgrades within 2.x need no code changes; code that follows the MCP specifi
 - **Handshake and liveness (v2.1.5, v2.1.7):** stream clients initialize on connect (`AutoInitialize`), and both sides ping every 30 seconds (`PingIntervalMs`, `PingFailureThreshold`).
 - **Schemas (v2.1.7 to v2.1.11):** tool schemas are checked at `RegisterTool` in their declared dialect (2020-12 or draft-07), and `pattern` uses ECMA-262 syntax and semantics.
 - **Limits (v2.1.11, v2.1.13):** `RateLimits` per client, `MaxMessageSize` on every transport, and `MaxSessions`/`MaxSessionsPerClient` on `McpHttpServer` (set `ClientIdentifier` behind a reverse proxy).
+- **A2A hosting (v2.7.0):** with authentication on, a caller sees only its own tasks in the in-memory store (`ScopeToPrincipal = false` restores the old behavior), and servers that cannot listen throw from `StartAsync`. See [UPGRADING.md](UPGRADING.md#upgrading-to-v270).
 - **A2A 1.0 conformance (v2.6.0):** streams end with their task, unsupported `A2A-Version` values are refused, finished tasks cannot change, request bodies are limited to 16 MiB, and Agent Cards can be cached for five minutes. See [UPGRADING.md](UPGRADING.md#upgrading-to-v260).
 - **PROXY protocol v2 (v2.5.0):** off by default; nothing changes for existing code. See [Behind a TCP load balancer](#behind-a-tcp-load-balancer-proxy-protocol-v2).
 - **Caller-supplied HTTP handler (v2.4.0):** new constructors only; nothing changes for existing code. See [Supplying the HTTP handler](#supplying-the-http-handler-connecting-to-untrusted-urls).
@@ -1670,10 +1856,11 @@ Check out the `src/Test.*` projects for working examples:
 - **Test.McpWebsocketsServer** / **Test.McpWebsocketsClient**: MCP WebSocket examples
 - **Sample.McpServer**: MCP tool, structured-output, resource, template, and prompt sample
 - **Sample.A2AServer**: A2A Agent Card, JSON-RPC, HTTP+JSON, gRPC, streaming, push config, and extended-card sample
+- **Sample.A2AAspNetCore**: Two A2A agents with signed cards in an ASP.NET Core application, each caller seeing its own tasks
 - **Test.A2AServer**: Manual A2A server harness with JSON-RPC, HTTP+JSON, gRPC, task inspection, and push config commands
 - **Test.A2AClient**: Manual A2A client for Agent Card discovery, JSON-RPC, HTTP+JSON, gRPC, streaming, and push config calls
 - **Test.Aot**: Native AOT smoke test with a `JsonSerializerContext`, covering every transport
-- **Test.Shared**: Shared Touchstone descriptors and the central 960-case API/protocol matrix
+- **Test.Shared**: Shared Touchstone descriptors and the central 1,089-case API/protocol matrix
 - **Test.Automated**: Touchstone console runner
 - **Test.Xunit** / **Test.Nunit**: Touchstone adapter projects for `dotnet test`
 
@@ -1703,6 +1890,9 @@ dotnet run --project src/Test.McpWebsocketsClient/Test.McpWebsocketsClient.cspro
 # A2A sample server
 # Starts JSON-RPC and HTTP+JSON on the selected port, and gRPC on port + 1
 dotnet run --project src/Sample.A2AServer/Sample.A2AServer.csproj -- 8080
+
+# A2A in ASP.NET Core; send "Authorization: Bearer alice" (or bob)
+dotnet run --project src/Sample.A2AAspNetCore/Sample.A2AAspNetCore.csproj --framework net10.0 -- http://localhost:8080
 
 # A2A manual server
 # Starts JSON-RPC and HTTP+JSON on the selected port, and gRPC on port + 1
@@ -1749,7 +1939,7 @@ dotnet build src/Voltaic/Voltaic.csproj
 # Run Touchstone console tests
 dotnet run --project src/Test.Automated/Test.Automated.csproj --framework net8.0
 
-# The shared suite currently projects 960 cases through the console, xUnit, and NUnit runners
+# The shared suite currently projects 1089 cases through the console, xUnit, and NUnit runners
 
 # Export Touchstone JSON results
 dotnet run --project src/Test.Automated/Test.Automated.csproj --framework net8.0 -- --results artifacts/test-results/voltaic-touchstone.json
@@ -1785,9 +1975,9 @@ Continuous integration runs on every commit to any branch and on every pull requ
 
 Public types are grouped by protocol namespace:
 
-- `Voltaic.Core`: `JsonRpcServer`, `JsonRpcClient`, JSON-RPC request/response/error models, TCP framing, connection models, shared authentication/error helpers, the `OriginPolicy` and `LoopbackAddresses` access helpers, `VoltaicTelemetry`, and `VoltaicJson` (JSON metadata for trimming and Native AOT).
+- `Voltaic.Core`: `JsonRpcServer`, `JsonRpcClient`, JSON-RPC request/response/error models, TCP framing, connection models, shared authentication/error helpers, the `OriginPolicy` and `LoopbackAddresses` access helpers, `OutboundAddressPolicy`, `JsonCanonicalizer` (RFC 8785), `VoltaicTelemetry`, and `VoltaicJson` (JSON metadata for trimming and Native AOT).
 - `Voltaic.Mcp`: MCP stdio, HTTP, TCP, and WebSocket clients/servers plus MCP tools, resources, prompts, completions, capabilities, and utility models.
-- `Voltaic.A2A`: A2A Agent Cards, task/message/artifact models, `A2AClient`, `A2AHttpJsonClient`, `A2ACardResolver`, `A2AHttpServer`, task storage, event queue, updater, and protocol errors.
+- `Voltaic.A2A`: A2A Agent Cards, task/message/artifact models, `A2AClient`, `A2AHttpJsonClient`, `A2AGrpcClient`, `A2ACardResolver`, `A2AHttpServer`, `A2AGrpcServer`, `A2AEndpoint` with `A2AAgent` and its registry, task and push notification storage, card signing and verification, event queue, updater, and protocol errors.
 
 The library source mirrors those namespaces:
 

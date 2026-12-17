@@ -11,6 +11,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Hosts an A2AEndpoint in ASP.NET Core. The library itself does not reference it. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Touchstone.Core" Version="0.2.0" />
   </ItemGroup>
 
